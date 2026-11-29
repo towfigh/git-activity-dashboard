@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#13272f">
+    <title>Start Git Activity</title>
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
+    <link rel="stylesheet" href="/offline.css">
+  </head>
+  <body>
+    <header class="page-header">
+      <div class="brand">
+        <img src="/favicon.svg" width="35" height="35" alt="">
+        <span>Git Activity</span>
+      </div>
+      <span class="local-status">Local dashboard</span>
+    </header>
+    <main>
+      <section class="panel" aria-labelledby="offline-heading">
+        <h1 id="offline-heading">Start your local dashboard</h1>
+        <p>Git Activity couldn't reach its local server. Start it on this computer, then retry.</p>
+        <dl class="startup-options">
+          <div>
+            <dt>Windows</dt>
+            <dd>Open <strong>Start Dashboard.cmd</strong> in your dashboard folder.</dd>
+          </div>
+          <div>
+            <dt>macOS or Linux</dt>
+            <dd>Open a terminal in your dashboard folder and run <code>node server.mjs</code>.</dd>
+          </div>
+        </dl>
+        <p class="muted">Keep the server running while you use the dashboard. Repository data is read from your computer when it reconnects.</p>
+        <a class="retry" href="/">Retry</a>
+      </section>
+    </main>
+  </body>
+</html>

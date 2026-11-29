@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#13272f">
+    <meta name="description" content="Explore activity across your local Git repositories.">
+    <title>Git Activity Dashboard</title>
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/pwa.mjs"></script>
+    <script type="module" src="/updates.mjs"></script>
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <header class="page-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div>
+        <h1>Git Activity</h1>
+      </div>
+      <div class="header-actions">
+        <span class="local-status"><i aria-hidden="true"></i> Local dashboard</span>
+        <button id="apply-update" class="install-button" type="button" hidden>Update dashboard</button>
+        <button id="install-app" class="install-button" type="button" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"></path></svg>
+          Install app
+        </button>
+        <button id="open-settings" class="settings-button" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" disabled>
+          <span class="settings-icon" aria-hidden="true">&#9881;&#65038;</span>
+          Settings
+        </button>
+      </div>
+    </header>
+    <p id="install-status" class="visually-hidden" role="status"></p>
+    <div class="update-feedback" id="update-feedback" hidden>
+      <span id="update-message" role="status"></span>
+      <button id="retry-restart" type="button" hidden>Reconnect</button>
+    </div>
+
+    <main class="dashboard">
+      <aside class="setup panel" aria-labelledby="repo-heading">
+        <div class="setup-heading">
+          <h2 id="repo-heading">Repositories</h2>
+          <button id="edit-repositories" type="button" aria-label="Edit repositories" aria-haspopup="dialog" aria-controls="settings-dialog" disabled>Edit</button>
+        </div>
+        <div id="repository-selection" class="repository-selection">
+          <label class="repository-select-all"><input id="repository-select-all" type="checkbox" disabled>All repositories</label>
+          <ul id="repository-items" class="repository-items repository-choices" aria-label="Repositories to include"></ul>
+          <p id="repository-selection-status" class="method muted" role="status"></p>
+        </div>
+        <p id="no-repositories" class="method muted">Add a Git folder to see activity.</p>
+        <section class="report-filters" aria-labelledby="filters-heading">
+          <h3 id="filters-heading">Filters</h3>
+          <div class="scope-field">
+            <label for="change-scope">Changes to show</label>
+            <select id="change-scope" aria-describedby="change-scope-note">
+              <option value="committed" selected>Committed</option>
+              <option value="uncommitted">Uncommitted</option>
+              <option value="all">All changes</option>
+            </select>
+            <p id="change-scope-note" class="method muted"></p>
+          </div>
+          <div id="history-filters" class="history-filters">
+            <div class="date-presets" role="group" aria-label="Date presets">
+              <button type="button" data-range="week" aria-pressed="false">Last week</button>
+              <button type="button" data-range="month" aria-pressed="false">Last month</button>
+              <button type="button" data-range="halfYear" aria-pressed="false">Last 6 months</button>
+              <button type="button" data-range="year" aria-pressed="false">Last year</button>
+            </div>
+            <div class="date-fields">
+              <label for="from-date">From<input type="date" id="from-date"></label>
+              <label for="through-date">Through<input type="date" id="through-date"></label>
+            </div>
+            <p id="date-error" class="error" role="alert" hidden>Choose valid dates with the start on or before the end.</p>
+          </div>
+        </section>
+      </aside>
+
+      <p id="activity-loading-status" class="visually-hidden" role="status"></p>
+
+      <section class="report" aria-label="Git activity">
+        <section id="greeting" class="welcome panel" aria-labelledby="greeting-message">
+          <svg class="welcome-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+            <circle cx="16" cy="16" r="5"></circle>
+            <path d="M16 3v3m0 20v3M3 16h3m20 0h3M6.8 6.8l2.1 2.1m14.2 14.2 2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"></path>
+          </svg>
+          <div class="welcome-copy">
+            <h2 id="greeting-message">Welcome back.</h2>
+            <p id="greeting-context">Your work, across your projects.</p>
+          </div>
+          <div class="welcome-actions">
+            <div class="refresh-meta">
+              <span class="activity-loading-status" aria-hidden="true"><i class="loading-spinner"></i>Loading…</span>
+              <small id="activity-updated" class="refresh-updated" role="status">Not updated yet</small>
+            </div>
+            <button id="load-activity" class="refresh-button" type="button" title="Refresh activity" aria-label="Refresh activity" aria-busy="false" hidden>
+              <span class="refresh-icon" aria-hidden="true"><span class="refresh-symbol">⟳</span><i class="loading-spinner"></i></span>
+            </button>
+          </div>
+        </section>
+        <p id="load-status" class="muted status" role="status"></p>
+
+        <div class="metrics" aria-label="Activity totals">
+          <div class="metric panel metric-success"><span>Lines added</span><strong class="number" id="added-total" aria-describedby="growth-note">—</strong></div>
+          <div class="metric panel metric-danger"><span>Lines deleted</span><strong class="number" id="deleted-total" aria-describedby="growth-note">—</strong></div>
+          <div class="metric panel"><span>Commits</span><strong class="number" id="commit-total">—</strong></div>
+          <div class="metric panel metric-growth" title="Added minus deleted text lines for the selected filters, including code, documentation, and configuration. This is not the project's total size.">
+            <span>Net line growth</span>
+            <strong class="number" id="growth-total" aria-describedby="growth-note">—</strong>
+            <small id="growth-note" class="metric-note" hidden></small>
+          </div>
+        </div>
+
+        <section class="breakdown panel" aria-labelledby="breakdown-heading">
+          <h3 id="breakdown-heading">Change breakdown</h3>
+          <div class="breakdown-grid">
+            <div class="breakdown-group">
+              <h4>Line changes</h4>
+              <div id="line-share-bar" class="share-bar" aria-hidden="true"></div>
+              <dl id="line-share-labels" class="share-labels"></dl>
+              <p id="line-share-note" class="method muted" hidden>* Known lines only. Percentages require complete line counts.</p>
+            </div>
+            <div class="breakdown-group">
+              <h4>File changes</h4>
+              <div id="file-share-bar" class="share-bar" aria-hidden="true"></div>
+              <dl id="file-share-labels" class="share-labels"></dl>
+              <p id="file-share-note" class="method muted">Counts each file change per commit.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="project-breakdown" class="project-breakdown panel" aria-labelledby="project-breakdown-heading">
+          <h3 id="project-breakdown-heading">Project breakdown</h3>
+          <p id="project-breakdown-note" class="method muted"></p>
+          <div class="report-table-scroll" role="region" aria-labelledby="project-breakdown-heading" tabindex="0">
+            <table class="report-table project-breakdown-table">
+              <caption class="visually-hidden">Activity by project in the selected scope</caption>
+              <thead><tr><th scope="col">Project</th><th scope="col">Lines added</th><th scope="col">Lines deleted</th><th scope="col">File changes</th><th scope="col">Commits</th><th scope="col">Share of lines</th></tr></thead>
+              <tbody id="project-breakdown-rows"></tbody>
+            </table>
+          </div>
+          <p id="project-breakdown-empty" class="method muted" hidden>Select a repository to see its activity.</p>
+        </section>
+
+        <section id="working-tree" class="working-tree panel" aria-labelledby="working-tree-heading" hidden>
+          <h3 id="working-tree-heading">Uncommitted changes</h3>
+          <p id="working-tree-note" class="method muted"></p>
+          <dl class="working-tree-stats">
+            <div><dt>Staged files</dt><dd id="staged-total" class="number">—</dd></div>
+            <div><dt>Unstaged files</dt><dd id="unstaged-total" class="number">—</dd></div>
+            <div><dt>Untracked files</dt><dd id="untracked-total" class="number">—</dd></div>
+            <div><dt>Conflicts</dt><dd id="conflicted-total" class="number">—</dd></div>
+          </dl>
+          <div class="report-table-scroll working-tree-table-wrap" role="region" aria-labelledby="working-tree-heading" tabindex="0">
+            <table class="report-table working-tree-table">
+              <caption class="visually-hidden">Uncommitted files in the selected repositories</caption>
+              <thead><tr><th scope="col">Repository</th><th scope="col">File</th><th scope="col">State</th><th scope="col">+ Lines</th><th scope="col">− Lines</th></tr></thead>
+              <tbody id="working-tree-files"></tbody>
+            </table>
+          </div>
+          <p id="working-tree-empty" class="method muted" hidden>No uncommitted changes in the selected repositories.</p>
+        </section>
+
+        <section id="activity-summary" class="summary panel" aria-labelledby="summary-heading">
+          <div class="summary-heading">
+            <h3 id="summary-heading">Activity summary</h3>
+            <label for="summary-period">Group by
+              <select id="summary-period">
+                <option value="day">Day</option>
+                <option value="month">Month</option>
+                <option value="year">Year</option>
+              </select>
+            </label>
+          </div>
+          <dl id="summary-badges" class="summary-badges"></dl>
+          <p class="method muted">Averages include periods with no activity. Hourly averages use 24 hours per selected day. Most and fewest use periods with changes.</p>
+        </section>
+
+        <section id="period-comparison" class="comparison panel" aria-labelledby="comparison-heading">
+          <h3 id="comparison-heading">Period comparison</h3>
+          <p id="comparison-period" class="method muted"></p>
+          <div class="report-table-scroll" role="region" aria-labelledby="comparison-heading" tabindex="0">
+            <table class="report-table comparison-table">
+              <caption class="visually-hidden">Committed activity compared with the previous period</caption>
+              <thead><tr><th scope="col">Metric</th><th scope="col">Selected period</th><th scope="col">Previous period</th><th scope="col">Change</th></tr></thead>
+              <tbody id="comparison-rows"></tbody>
+            </table>
+          </div>
+          <p class="method muted">Committed changes only. Files count file-days: a file changed on multiple days counts once on each day.</p>
+        </section>
+
+        <div id="lines-chart-panel" class="chart-panel panel">
+          <div class="chart-header">
+            <h3 id="lines-chart-heading">Committed lines changed</h3>
+            <div class="legend"><span class="add-key">Added</span><span class="delete-key">Deleted</span></div>
+          </div>
+          <div class="chart-frame">
+            <canvas id="lines-chart" class="chart" aria-label="Daily additions and deletions. Use the arrow keys to select a day." tabindex="0"></canvas>
+            <div class="chart-loading" aria-hidden="true">
+              <div class="chart-loading-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <span>Loading chart…</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="files-chart-panel" class="chart-panel panel">
+          <div class="chart-header"><h3 id="files-chart-heading">Committed files changed</h3><span class="muted">Distinct files per day</span></div>
+          <div class="chart-frame">
+            <canvas id="files-chart" class="chart files-chart" aria-label="Daily file counts. Use the arrow keys to select a day." tabindex="0"></canvas>
+            <div class="chart-loading" aria-hidden="true">
+              <div class="chart-loading-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <span>Loading chart…</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="day-detail" class="visually-hidden" role="status"></div>
+        <p id="methodology" class="method muted"></p>
+      </section>
+    </main>
+
+    <div id="chart-tooltip" class="chart-tooltip" aria-hidden="true" hidden>
+      <strong id="chart-tooltip-date"></strong>
+      <dl>
+        <div><dt>Lines added</dt><dd id="chart-tooltip-added"></dd></div>
+        <div><dt>Lines deleted</dt><dd id="chart-tooltip-deleted"></dd></div>
+        <div><dt>Files changed</dt><dd id="chart-tooltip-files"></dd></div>
+        <div><dt>Commits</dt><dd id="chart-tooltip-commits"></dd></div>
+      </dl>
+    </div>
+
+    <dialog id="settings-dialog" class="settings-dialog panel" aria-labelledby="settings-heading" aria-describedby="settings-description">
+      <div class="settings-intro">
+        <h2 id="settings-heading">Dashboard settings</h2>
+        <p id="settings-description" class="muted">Choose the Git repositories to track and the date range to show when the dashboard opens.</p>
+      </div>
+      <form id="settings-form">
+        <fieldset id="settings-fields" class="settings-fields">
+          <div class="settings-field">
+            <label id="repository-path-label" for="repository-path">Git folder path</label>
+            <div class="folder-entry">
+              <input id="repository-path" type="text" placeholder="Type or paste a folder path" spellcheck="false" autocomplete="off" aria-describedby="folder-path-help" autofocus>
+              <button id="browse-folder" class="folder-browse" type="button" aria-busy="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                <span id="browse-folder-label">Browse…</span>
+              </button>
+              <button id="add-folder" type="button">Add folder</button>
+            </div>
+            <p id="folder-path-help" class="method muted">Choose a folder or enter its path, then add it to the list.</p>
+            <button id="cancel-folder-edit" class="cancel-folder-edit" type="button" hidden>Cancel edit</button>
+            <ul id="draft-repository-items" class="repository-items" aria-label="Folders to track"></ul>
+          </div>
+          <div class="settings-field">
+            <label for="display-name">Your name</label>
+            <input id="display-name" type="text" placeholder="Use your Git name" maxlength="80" autocomplete="name" aria-describedby="display-name-help">
+            <p id="display-name-help" class="method muted">Used for your dashboard greeting.</p>
+          </div>
+          <div class="settings-preferences">
+            <div class="settings-field">
+              <label for="author-email">Git author email <span class="muted">Optional</span></label>
+              <input id="author-email" type="email" placeholder="Use each repository’s Git email">
+            </div>
+            <div class="settings-field">
+              <label for="default-range">Default date range</label>
+              <select id="default-range">
+                <option value="week">Last week</option>
+                <option value="month" selected>Last month</option>
+                <option value="halfYear">Last 6 months</option>
+                <option value="year">Last year</option>
+              </select>
+            </div>
+          </div>
+        </fieldset>
+        <p id="settings-status" class="muted status" role="status"></p>
+        <div class="dialog-actions">
+          <button id="cancel-settings" type="button">Cancel</button>
+          <button id="save-settings" type="submit" class="primary">Save settings</button>
+        </div>
+      </form>
+      <section class="app-updates" aria-labelledby="updates-heading">
+        <div class="setup-heading">
+          <h3 id="updates-heading">App updates</h3>
+          <button type="button" id="check-update">Check for updates</button>
+        </div>
+        <p class="method muted" id="installed-version"></p>
+        <p class="method" id="release-status" role="status"></p>
+        <a class="method" id="release-setup-link" href="https://github.com/towfigh/git-activity-dashboard#run-it" target="_blank" rel="noopener noreferrer" hidden>Open installation instructions on GitHub</a>
+      </section>
+    </dialog>
+  </body>
+</html>

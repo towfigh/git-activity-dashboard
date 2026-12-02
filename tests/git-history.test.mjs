@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { readRepository } from '../git-history.mjs';
+import { readRepository, readSummaryCommits } from '../git-history.mjs';
 
 const exec = promisify(execFile);
 const dateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -124,6 +124,59 @@ async function workingFixture(t) {
   await git('config', 'commit.gpgsign', 'false');
   return { directory, git, write, commit, snapshot };
 }
+
+test('summary includes selected non-merge commit subjects by local author date and exact email', async t => {
+  const { directory, git, write } = await workingFixture(t);
+  const options = {
+    repositories: [directory], email: '', from: '2026-11-28', through: '2026-11-28',
+    dateFormatter: new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit',
+    }),
+  };
+  assert.deepEqual(await readSummaryCommits(options), { commits: [], truncated: false });
+  const commit = (date, subject, author = 'Fixture <fixture@example.test>') => git(
+    '-c', 'core.hooksPath=disabled-hooks', 'commit', '--quiet', '--allow-empty',
+    '--date', date, '--author', author, '-m', subject, '-m', 'Do not send this private commit body.',
+  );
+  await write('private-file.txt', 'private source file contents');
+  await git('add', '.');
+  await commit('2026-11-28T04:59:59Z', 'Previous day');
+  await commit('2026-11-28T05:00:00Z', 'Add activity overview');
+  await commit('2026-11-29T04:59:59Z', 'Support local day boundaries');
+  await commit('2026-11-29T05:00:00Z', 'Next day');
+  await commit('2026-11-28T17:00:00Z', 'Other feature', 'Other <other@example.test>');
+  await git('checkout', '--quiet', '-b', 'side');
+  await commit('2026-11-28T17:00:00Z', 'Side branch work');
+  await git('checkout', '--quiet', 'main');
+  const result = await readSummaryCommits({ ...options, repositories: [directory, directory] });
+  assert.deepEqual(result, { commits: ['Support local day boundaries', 'Add activity overview'], truncated: false });
+  assert.deepEqual(await readSummaryCommits({ ...options, email: 'OTHER@example.test' }),
+    { commits: ['Other feature'], truncated: false });
+});
+
+test('summary caps subjects and includes multiple repositories when one has over 100 commits', async t => {
+  const first = await workingFixture(t);
+  const second = await workingFixture(t);
+  const lines = [];
+  for (let index = 0; index < 102; index++) {
+    const subject = `Item ${index} ${'A'.repeat(220)}`;
+    lines.push('commit refs/heads/main', 'committer Fixture <fixture@example.test> 1795809600 +0000',
+      `data ${subject.length}`, subject, '');
+  }
+  const imported = exec('git', ['-C', first.directory, 'fast-import', '--quiet'], { windowsHide: true });
+  imported.child.stdin.end(lines.join('\n') + '\n');
+  await imported;
+  await second.git('-c', 'core.hooksPath=disabled-hooks', 'commit', '--quiet', '--allow-empty',
+    '--date', '2026-11-28T17:00:00Z', '-m', 'Other repository');
+  const result = await readSummaryCommits({
+    repositories: [first.directory, second.directory], dateFormatter,
+    email: '', from: '2026-11-01', through: '2026-11-30',
+  });
+  assert.equal(result.commits.length, 100);
+  assert.equal(result.truncated, true);
+  assert.ok(result.commits.includes('Other repository'));
+  assert.ok(result.commits.every(subject => subject.length <= 200));
+});
 
 test('repository user name uses trimmed Git configuration independently of author filtering', async t => {
   const { directory, git } = await workingFixture(t);

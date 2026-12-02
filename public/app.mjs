@@ -1,6 +1,7 @@
 import { renderChart } from './charts.mjs';
 import { summarizePeriod, summarizeProjects, previousPeriod, compareValue, datePresetStart } from './activity-summary.mjs';
 import { buildGreeting, greetingName } from './greetings.mjs';
+import { setupFeatureSummary } from './feature-summary.mjs';
 
 const el = id => document.getElementById(id);
 const settingsButton = el('open-settings');
@@ -84,6 +85,7 @@ let selectedDay = -1;
 let tooltipCanvas;
 let tooltipDay;
 let greetingSeed = Math.random();
+const featureSummary = setupFeatureSummary(openSettings);
 
 function draw() {
   for (const [canvas, kind] of chartElements) {
@@ -422,6 +424,16 @@ function refreshCharts() {
   const selectedRepositories = repositories.filter(repo => !selectedRepoRoots || selectedRepoRoots.has(repo.root));
   renderGreeting(selectedRepositories);
   const historyAvailable = selectedRepositories.every(repo => !repo.historyError);
+  const showFeatureSummary = includeHistory && validRange && historyAvailable;
+  el('feature-summary').hidden = !showFeatureSummary;
+  if (showFeatureSummary && selectedRepositories.length && !activityLoading) {
+    featureSummary.setSelection({
+      repositories: selectedRepositories.map(repo => repo.root),
+      email: settings.email, timeZone, from: from.value, through: through.value,
+    });
+  } else {
+    featureSummary.setSelection(null, selectedRepositories.length ? '' : 'Select a repository to summarize its commits.');
+  }
   for (const id of ['activity-summary', 'period-comparison', 'lines-chart-panel', 'files-chart-panel']) el(id).hidden = !includeHistory || !validRange || !historyAvailable;
   el('summary-heading').textContent = 'Committed activity summary';
   el('lines-chart-heading').textContent = 'Committed lines changed';
@@ -650,6 +662,7 @@ function openSettings(trigger = settingsButton) {
   renderDraftFolders();
   showStatus(settingsStatus, '');
   settingsDialog.showModal();
+  void featureSummary.refreshKeyStatus();
 }
 
 function closeSettings() {
@@ -732,6 +745,7 @@ function setActivityLoading(loading) {
     }
   }
   if (loading) {
+    featureSummary.setSelection(null);
     hideChartDetails();
     detail.textContent = '';
   }

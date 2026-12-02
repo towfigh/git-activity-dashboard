@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pickFolder } from './folder-picker.mjs';
+import { summarizeCommits } from './openai-summary.mjs';
 import { createUpdater } from './updates.mjs';
 
 const project = dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,9 @@ const historyUrl = new URL('./git-history.mjs', import.meta.url);
 let pickerBusy = false;
 let installing = false;
 let restarting = false;
+let openAiKey = '';
+let pendingSummary;
+const loadedRoots = new Set();
 const instanceId = randomUUID();
 const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
 const updater = await createUpdater(project);
@@ -24,6 +28,7 @@ const assets = new Map([
   ['/charts.mjs', ['charts.mjs', 'text/javascript; charset=utf-8']],
   ['/activity-summary.mjs', ['activity-summary.mjs', 'text/javascript; charset=utf-8']],
   ['/greetings.mjs', ['greetings.mjs', 'text/javascript; charset=utf-8']],
+  ['/feature-summary.mjs', ['feature-summary.mjs', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
@@ -60,18 +65,14 @@ async function readRequest(request) {
   let body = '';
   for await (const part of request) {
     body += part;
-    if (body.length > 32000) throw new Error('The repository list is too long.');
+    if (body.length > 32000) throw new Error('The request is too large.');
   }
-  return JSON.parse(body);
+  try { return JSON.parse(body); }
+  catch { throw new Error('Send a valid JSON request.'); }
 }
 
-async function loadActivity(request, response) {
-  if (!request.headers['content-type']?.startsWith('application/json')) {
-    return json(response, 415, { error: 'Send the repository list as JSON.' });
-  }
-
-  const input = await readRequest(request);
-  if (!Array.isArray(input.repositories) || input.repositories.some(path => typeof path !== 'string')) {
+function activitySelection(input) {
+  if (!Array.isArray(input?.repositories) || input.repositories.some(path => typeof path !== 'string')) {
     throw new Error('Enter one or more repository folders.');
   }
   const repositories = [...new Set(input.repositories.map(path => path.trim()).filter(Boolean))];
@@ -82,15 +83,28 @@ async function loadActivity(request, response) {
   const dateFormatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: input.timeZone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
   });
+  return { repositories, email, dateFormatter };
+}
+
+async function historyReader() {
   // Assets are read from disk on each request; keep the Git reader in sync with them after an update.
   const revision = createHash('sha256').update(await readFile(historyUrl)).digest('hex');
-  const { readRepository } = await import(`${historyUrl.href}?v=${revision}`);
+  return import(`${historyUrl.href}?v=${revision}`);
+}
+
+async function loadActivity(request, response) {
+  if (!request.headers['content-type']?.startsWith('application/json')) {
+    return json(response, 415, { error: 'Send the repository list as JSON.' });
+  }
+  const { repositories, email, dateFormatter } = activitySelection(await readRequest(request));
+  const { readRepository } = await historyReader();
   const results = await Promise.allSettled(repositories.map(path => readRepository(path, email, dateFormatter)));
   const loaded = new Map();
   const errors = [];
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') {
       loaded.set(result.value.root, result.value);
+      loadedRoots.add(result.value.root);
       return;
     }
     const error = result.reason;
@@ -99,6 +113,64 @@ async function loadActivity(request, response) {
     errors.push({ path: repositories[index], message });
   });
   return json(response, 200, { repositories: [...loaded.values()], errors });
+}
+
+function calendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+async function featureSummary(request, response, path) {
+  if (request.headers.origin !== `http://${request.headers.host}`) {
+    return json(response, 403, { error: 'Use the feature summary from this dashboard.' });
+  }
+  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return json(response, 415, { error: 'Send the request as JSON.' });
+  }
+  const input = await readRequest(request);
+  if (path === '/api/openai/settings') {
+    if (typeof input?.apiKey !== 'string' || input.apiKey.length > 1024 ||
+        !/^[\x21-\x7e]*$/.test(input.apiKey.trim())) {
+      return json(response, 400, { error: 'Enter a valid OpenAI API key.' });
+    }
+    pendingSummary?.abort();
+    openAiKey = input.apiKey.trim();
+    return json(response, 200, { configured: Boolean(openAiKey) });
+  }
+  if (!openAiKey) return json(response, 409, { error: 'Add an OpenAI API key in Settings.' });
+  if (pendingSummary) return json(response, 409, { error: 'A feature summary is already being generated.' });
+  const selection = activitySelection(input);
+  if (selection.repositories.some(root => !loadedRoots.has(root))) {
+    return json(response, 400, { error: 'Refresh activity for the selected repositories first.' });
+  }
+  const { from, through } = input;
+  if (!calendarDate(from) || !calendarDate(through) || from > through) {
+    return json(response, 400, { error: 'Choose a valid start and end date.' });
+  }
+  if (response.destroyed) return;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  response.once('close', cancel);
+  pendingSummary = controller;
+  let deadline;
+  try {
+    const { readSummaryCommits } = await historyReader();
+    const { commits, truncated } = await readSummaryCommits({ ...selection, from, through, signal: controller.signal }).catch(() => {
+      if (controller.signal.aborted) throw new Error('Summary request canceled.');
+      throw new Error('Could not read the selected commit titles. Check your Git author email and refresh activity.');
+    });
+    if (controller.signal.aborted) throw new Error('Summary request canceled.');
+    deadline = setTimeout(cancel, 45000);
+    const summary = commits.length ? await summarizeCommits(openAiKey, commits, controller.signal) : '';
+    if (!response.destroyed) json(response, 200, { summary, commitCount: commits.length, truncated });
+  } catch (error) {
+    if (!response.destroyed) json(response, 502, { error: error.message });
+  } finally {
+    clearTimeout(deadline);
+    response.off('close', cancel);
+    pendingSummary = undefined;
+  }
 }
 
 async function selectFolder(request, response) {
@@ -205,6 +277,12 @@ const server = createServer(async (request, response) => {
       return json(response, 200, { app: appId, directory: project });
     }
     if (request.method === 'GET' && path === '/api/defaults') return json(response, 200, { repositories: defaults });
+    if (request.method === 'GET' && path === '/api/openai/settings') {
+      return json(response, 200, { configured: Boolean(openAiKey) });
+    }
+    if (request.method === 'POST' && (path === '/api/openai/settings' || path === '/api/feature-summary')) {
+      return await featureSummary(request, response, path);
+    }
     if (request.method === 'POST' && path === '/api/activity') return await loadActivity(request, response);
     if (request.method === 'POST' && path === '/api/pick-folder') return await selectFolder(request, response);
     const asset = assets.get(path);

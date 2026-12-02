@@ -56,8 +56,12 @@ label, .filter-label { font-size: .85rem; font-weight: 600; }
 .install-button:hover { background: #2a4a52; }
 .update-feedback:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px clamp(16px, 4vw, 56px); background: #e7f5ef; color: #174b3e; font-size: .88rem; }
 .update-feedback button { min-height: 32px; }
-.app-updates { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 14px; }
+.app-updates, .settings-integration { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 14px; }
 .app-updates p:not(:empty) { margin-top: 6px; }
+.settings-integration .settings-field { margin-block: 12px 6px; }
+.key-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#feature-summary > p:not(:empty) { margin-top: 7px; }
+#feature-summary-result { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .91rem; line-height: 1.6; }
 
 .dashboard {
   max-width: 1920px;
@@ -197,6 +201,7 @@ button:disabled { opacity: .65; cursor: default; }
 .history-filters input:disabled { background: #f3f6f8; color: #75828e; }
 .date-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .date-presets button { min-height: 40px; padding: 6px 10px; }
+.date-presets [data-range='today'] { grid-column: 1 / -1; }
 .date-presets button[aria-pressed='true'] { background: #e7f5ef; color: #095145; border-color: #88b9ad; }
 .date-fields { display: grid; gap: 12px; min-width: 0; }
 .date-fields label { display: grid; gap: 5px; min-width: 0; }

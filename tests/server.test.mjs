@@ -18,6 +18,7 @@ async function fixture(t) {
   });
   await copyFile(source, join(directory, 'server.mjs'));
   await copyFile(new URL('../dashboard-server.mjs', import.meta.url), join(directory, 'dashboard-server.mjs'));
+  await copyFile(new URL('../openai-summary.mjs', import.meta.url), join(directory, 'openai-summary.mjs'));
   await writeFile(join(directory, 'updates.mjs'), 'export function createUpdater() { return {}; }\n');
   await copyFile(new URL('../package.json', import.meta.url), join(directory, 'package.json'));
   await writeFile(join(directory, 'folder-picker.mjs'), 'export async function pickFolder() { return null; }\n');
@@ -426,6 +427,69 @@ test('instance discovery retains local host and origin restrictions', { timeout:
     req.end();
   });
   assert.equal(status, 403);
+});
+
+test('OpenAI settings stay local and generation uses the selected loaded Git history', async t => {
+  const app = await fixture(t);
+  await writeFile(join(app.directory, 'git-history.mjs'), `
+    export async function readRepository(root) { return { root }; }
+    export async function readSummaryCommits({ repositories, email, dateFormatter, from, through }) {
+      if (repositories.join(',') !== 'sample-repo' || email !== 'user@example.test' ||
+          dateFormatter.resolvedOptions().timeZone !== 'America/Toronto' || through !== '2026-02-28') {
+        throw new Error('unexpected filters');
+      }
+      return { commits: from === through ? [] : ['Add timeline'], truncated: false };
+    }
+  `);
+  await writeFile(join(app.directory, 'openai-summary.mjs'), `
+    export async function summarizeCommits(key, commits) {
+      if (key !== 'replacement' || JSON.stringify(commits) !== '["Add timeline"]') throw new Error('unexpected input');
+      return 'Added the timeline.';
+    }
+  `);
+  const url = await ready(app.launch());
+  const settings = '/api/openai/settings';
+  const summary = '/api/feature-summary';
+  const post = (path, body, headers) => fetch(url + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url, ...headers },
+    body: JSON.stringify(body),
+  });
+  const readSettings = async () => {
+    const response = await fetch(url + settings);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  };
+  const filters = { repositories: ['sample-repo'], email: 'user@example.test', timeZone: 'America/Toronto',
+    from: '2026-02-01', through: '2026-02-28' };
+  assert.deepEqual(await readSettings(), { configured: false });
+  assert.equal((await post(summary, filters)).status, 409);
+  for (const path of [settings, summary]) {
+    assert.equal((await post(path, {}, { Origin: 'null' })).status, 403);
+    assert.equal((await post(path, {}, { Origin: '' })).status, 403);
+    assert.equal((await post(path, {}, { 'Content-Type': 'text/plain' })).status, 415);
+  }
+  const malformed = await fetch(url + settings, {
+    method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' },
+    body: '{"apiKey": private-malformed-input}',
+  });
+  assert.equal(malformed.status, 400);
+  assert.doesNotMatch(await malformed.text(), /private-malformed-input/);
+  for (const apiKey of ['original', 'replacement']) {
+    assert.deepEqual(await (await post(settings, { apiKey })).json(), { configured: true });
+  }
+  assert.deepEqual(await readSettings(), { configured: true });
+  assert.equal((await post(summary, filters)).status, 400);
+  assert.equal((await post('/api/activity', filters)).status, 200);
+  assert.equal((await post(summary, { ...filters, from: '2026-02-30' })).status, 400);
+  assert.equal((await post(summary, { ...filters, from: '2026-03-01' })).status, 400);
+  assert.deepEqual(await (await post(summary, filters)).json(), {
+    summary: 'Added the timeline.', commitCount: 1, truncated: false,
+  });
+  assert.deepEqual(await (await post(summary, { ...filters, from: filters.through })).json(), {
+    summary: '', commitCount: 0, truncated: false,
+  });
+  assert.deepEqual(await (await post(settings, { apiKey: '' })).json(), { configured: false });
+  assert.equal((await post(summary, filters)).status, 409);
 });
 
 test('folder picker accepts an initial folder and returns the selected path', { timeout: 10000 }, async t => {

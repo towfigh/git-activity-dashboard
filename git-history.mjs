@@ -297,32 +297,71 @@ function readDays(log, email, dateFormatter) {
   })).sort((left, right) => left.date.localeCompare(right.date));
 }
 
+// Git uses exit code 1 for a missing config key or an unborn HEAD.
+async function optionalGitValue(root, ...args) {
+  return (await git(root, ...args).catch(error => {
+    if (error.code === 1) return '';
+    throw error;
+  })).trim();
+}
+
+const maxSummaryCommits = 100;
+
+export async function readSummaryCommits({ repositories, email, dateFormatter, from, through }) {
+  const groups = new Map();
+  for (const directory of repositories) {
+    const root = (await git(resolve(directory), 'rev-parse', '--show-toplevel')).trim();
+    if (groups.has(root)) continue;
+    const subjects = [];
+    groups.set(root, subjects);
+    const author = email || await optionalGitValue(root, 'config', 'user.email');
+    if (!author) throw new Error('Set a Git author email to summarize committed history.');
+    const head = await optionalGitValue(root, 'rev-parse', '--quiet', '--verify', 'HEAD');
+    if (!head) continue;
+    // Git's --since and --until use committer timestamps. The dashboard uses author dates.
+    const log = await git(root, 'log', '--no-patch', '--no-merges', '--no-notes', '--no-show-signature',
+      '--no-decorate', '--no-use-mailmap', '--fixed-strings', '--regexp-ignore-case', '-z',
+      '--format=%at%x00%ae%x00%s', `--author=<${author}>`, head, '--');
+    const fields = log.split('\0');
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+      if (fields[index + 1].toLowerCase() !== author.toLowerCase()) continue;
+      const day = dateFormatter.format(new Date(Number(fields[index]) * 1000));
+      if (day < from || day > through) continue;
+      const subject = fields[index + 2].replace(/[\p{Cc}\s]+/gu, ' ').trim();
+      if (subject) subjects.push(subject.match(/^.{1,200}/su)[0]);
+      if (subjects.length > maxSummaryCommits) break;
+    }
+  }
+  // Interleave repositories so a busy project cannot consume the entire request.
+  const commits = [];
+  const available = [...groups.values()];
+  const total = available.reduce((count, subjects) => count + subjects.length, 0);
+  for (let index = 0; commits.length < Math.min(total, maxSummaryCommits); index++) {
+    for (const subjects of available) {
+      if (subjects[index]) commits.push(subjects[index]);
+      if (commits.length === maxSummaryCommits) break;
+    }
+  }
+  return { commits, truncated: total > commits.length };
+}
+
 export async function readRepository(directory, authorOverride, dateFormatter) {
   const root = (await git(resolve(directory), 'rev-parse', '--show-toplevel')).trim();
   const branch = (await git(root, 'branch', '--show-current')).trim() || 'Detached HEAD';
-  const userName = (await git(root, 'config', 'user.name').catch(error => {
-    if (error.code === 1) return '';
-    throw error;
-  })).trim();
+  const userName = await optionalGitValue(root, 'config', 'user.name');
   const repository = { root, name: basename(root), branch, userName, days: [] };
-  const email = authorOverride || (await git(root, 'config', 'user.email').catch(error => {
-    if (error.code === 1) return '';
-    throw error;
-  })).trim();
+  const email = authorOverride || await optionalGitValue(root, 'config', 'user.email');
   if (!email) {
     repository.historyError = 'Set a Git author email or enter one in the dashboard to load committed history.';
   }
 
-  const head = await git(root, 'rev-parse', '--quiet', '--verify', 'HEAD').catch(error => {
-    if (error.code === 1) return '';
-    throw error;
-  });
+  const head = await optionalGitValue(root, 'rev-parse', '--quiet', '--verify', 'HEAD');
   if (head && email) {
     const log = await git(root, 'log', '--root', '--no-merges', '--no-use-mailmap', '--no-ext-diff',
       '--no-textconv', '--find-renames', '--fixed-strings', '--regexp-ignore-case', '--raw', '--numstat', '-z',
-      '--format=%x00COMMIT%x09%at%x09%ae', `--author=<${email}>`, head.trim(), '--');
+      '--format=%x00COMMIT%x09%at%x09%ae', `--author=<${email}>`, head, '--');
     repository.days = readDays(log, email, dateFormatter);
   }
-  repository.workingTree = await readWorkingTree(root, head.trim());
+  repository.workingTree = await readWorkingTree(root, head);
   return repository;
 }

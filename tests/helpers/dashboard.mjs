@@ -19,19 +19,19 @@ class Element extends EventTarget {
 }
 
 // Run the real dashboard event handlers with an in-memory DOM and local API response.
-export async function openDashboard(t, repositories, { scope = 'committed', timers = {} } = {}) {
+export async function openDashboard(t, repositories, { scope = 'committed', timers = {}, apiFetch, email = '', defaultRange } = {}) {
   const elements = new Map();
   const el = id => {
     if (!elements.has(id)) elements.set(id, new Element());
     return elements.get(id);
   };
   el('summary-period').value = 'day';
-  const presets = ['week', 'month', 'halfYear', 'year'].map(range => {
+  const presets = ['today', 'week', 'month', 'halfYear', 'year'].map(range => {
     const button = new Element();
     button.dataset.range = range;
     return button;
   });
-  const settings = JSON.stringify({ folders: repositories.map(repo => repo.root), changeScope: scope });
+  const settings = JSON.stringify({ folders: repositories.map(repo => repo.root), changeScope: scope, email, defaultRange });
   const document = Object.assign(new EventTarget(), {
     createElement: () => new Element(),
     getElementById: el,
@@ -43,7 +43,12 @@ export async function openDashboard(t, repositories, { scope = 'committed', time
     window: Object.assign(new EventTarget(), { setTimeout() {}, clearTimeout() {}, ...timers }),
     localStorage: { getItem: () => settings, setItem() {} },
     ResizeObserver: class { observe() {} },
-    fetch: async () => ({ ok: true, json: async () => ({ repositories, errors: [] }) }),
+    fetch: async (path, options) => {
+      if (path === '/api/activity') return { ok: true, json: async () => ({ repositories, errors: [] }) };
+      if (apiFetch) return apiFetch(path, options);
+      if (path === '/api/openai/settings') return { ok: true, json: async () => ({ configured: false }) };
+      throw new Error('Unexpected dashboard request ' + path);
+    },
   };
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);

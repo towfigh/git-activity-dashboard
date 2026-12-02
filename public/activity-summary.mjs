@@ -22,6 +22,7 @@ const isoDay = time => new Date(time).toISOString().slice(0, 10);
 
 export function datePresetStart(today, preset) {
   const end = parseDay(today);
+  if (preset === 'today') return today;
   if (preset === 'week') return isoDay(end - 6 * millisecondsPerDay);
   const months = { month: 1, halfYear: 6, year: 12 }[preset];
   if (!months) throw new Error('Choose a valid date preset.');

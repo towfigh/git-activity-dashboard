@@ -64,6 +64,7 @@
           </div>
           <div id="history-filters" class="history-filters">
             <div class="date-presets" role="group" aria-label="Date presets">
+              <button type="button" data-range="today" aria-pressed="false">Today</button>
               <button type="button" data-range="week" aria-pressed="false">Last week</button>
               <button type="button" data-range="month" aria-pressed="false">Last month</button>
               <button type="button" data-range="halfYear" aria-pressed="false">Last 6 months</button>
@@ -129,6 +130,17 @@
               <p id="file-share-note" class="method muted">Counts each file change per commit.</p>
             </div>
           </div>
+        </section>
+
+        <section id="feature-summary" class="summary panel" aria-labelledby="feature-summary-heading" hidden>
+          <div class="summary-heading">
+            <h3 id="feature-summary-heading">Feature summary</h3>
+            <button id="configure-feature-summary" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" hidden>Add API key</button>
+            <button id="generate-feature-summary" type="button" aria-describedby="feature-summary-help" disabled>Generate summary</button>
+          </div>
+          <p id="feature-summary-help" class="method muted">Generate sends up to 100 matching commit titles to OpenAI using your API key. Your repository, date and author filters apply.</p>
+          <p id="feature-summary-status" class="method muted" role="status"></p>
+          <div id="feature-summary-result" hidden></div>
         </section>
 
         <section id="project-breakdown" class="project-breakdown panel" aria-labelledby="project-breakdown-heading">
@@ -265,6 +277,7 @@
             <div class="settings-field">
               <label for="default-range">Default date range</label>
               <select id="default-range">
+                <option value="today">Today</option>
                 <option value="week">Last week</option>
                 <option value="month" selected>Last month</option>
                 <option value="halfYear">Last 6 months</option>
@@ -279,6 +292,19 @@
           <button id="save-settings" type="submit" class="primary">Save settings</button>
         </div>
       </form>
+      <section class="settings-integration" aria-labelledby="openai-heading">
+        <h3 id="openai-heading">OpenAI feature summaries</h3>
+        <form id="openai-key-form" class="settings-field" autocomplete="off">
+          <label for="openai-key">OpenAI API key</label>
+          <input id="openai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required aria-describedby="openai-key-help">
+          <p id="openai-key-help" class="method muted">Your local server keeps the key in memory until it restarts. Usage draws on your OpenAI API balance. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Create an API key</a></p>
+          <div class="key-actions">
+            <button id="save-openai-key" type="submit">Save key</button>
+            <button id="remove-openai-key" type="button" hidden>Remove key</button>
+          </div>
+        </form>
+        <p id="openai-key-status" class="method muted" role="status"></p>
+      </section>
       <section class="app-updates" aria-labelledby="updates-heading">
         <div class="setup-heading">
           <h3 id="updates-heading">App updates</h3>

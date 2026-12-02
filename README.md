@@ -44,7 +44,7 @@ The setup dialog opens the first time you use the dashboard. Use **Settings** in
 
 Folder browsing opens a native window on the computer running the dashboard and returns only the selected path; it does not upload folder contents. Windows uses the included Windows PowerShell folder dialog, macOS uses its folder chooser, and Linux uses Zenity or KDialog when installed. Typing or pasting a path works without a native picker. After updating an older dashboard, restart its server once to enable the new **Browse…** button.
 
-Use the **Refresh activity** icon in the welcome banner to pick up new commits and working-tree edits. The small timestamp beside it shows the last successful update in your local time; partial loads are labeled separately, and failed requests do not advance it. Select repository cards at the top of the sidebar to include or exclude each folder, or use **All repositories** to select or clear the whole list. **Edit** manages the saved folders. In the sidebar's **Filters**, choose **Last week**, **Last month**, **Last 6 months**, or **Last year**, or enter custom **From** and **Through** dates. Each preset ends today and includes both dates. Hover or tap on either chart to see the date, line changes, file count, and commits beside the selected day. You can also focus a chart and use the arrow keys.
+Use the **Refresh activity** icon in the welcome banner to pick up new commits and working-tree edits. The small timestamp beside it shows the last successful update in your local time; partial loads are labeled separately, and failed requests do not advance it. Select repository cards at the top of the sidebar to include or exclude each folder, or use **All repositories** to select or clear the whole list. **Edit** manages the saved folders. In the sidebar's **Filters**, choose **Today**, **Last week**, **Last month**, **Last 6 months**, or **Last year**, or enter custom **From** and **Through** dates. Each preset ends today and includes both dates. **Today** follows your local calendar day and advances at midnight. Hover or tap on either chart to see the date, line changes, file count, and commits beside the selected day. You can also focus a chart and use the arrow keys.
 
 **Changes to show** offers three views:
 
@@ -71,6 +71,14 @@ Under **Activity summary**, group results by day, calendar month, or calendar ye
 **Period comparison** compares committed lines added, lines deleted, daily file counts, and commits with the immediately preceding range of the same length. Both ranges include their start and end dates and use the selected repositories and author filter. For example, November 18–24 compares with November 11–17. Each row shows the difference and percentage change; an increase from zero is labeled “from 0” instead of an undefined percentage. More activity is not labeled as better or worse.
 
 The app reads the current branch in each repository and groups matching non-merge commits by author date in your browser’s time zone. Line totals sum each commit’s additions and deletions. File counts are distinct paths within each repository and day. A rename uses its destination path, and a changed binary file contributes to file counts. Uncommitted edits have no commit date.
+
+## Summarize features from commits
+
+In **Settings → OpenAI feature summaries**, enter your OpenAI API key and click **Save key**. The key stays in memory on the local server until you remove it or restart the dashboard.
+
+Select the repositories and dates you want, then click **Generate summary** in the **Feature summary** panel. For a daily work summary, choose **Today**. OpenAI receives up to 100 matching commit titles and uses them to describe features and fixes. The dashboard applies your Git author filter locally. Code, diffs, folder paths, and uncommitted edits aren't collected for the request. Any information you write in a commit title is part of that title.
+
+Generating a summary uses your OpenAI API balance. The dashboard contacts OpenAI only when you request a summary with matching commits.
 
 ## Publish a release
 

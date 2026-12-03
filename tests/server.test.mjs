@@ -17,15 +17,17 @@ async function fixture(t) {
     await rm(directory, { recursive: true, force: true });
   });
   await copyFile(source, join(directory, 'server.mjs'));
+  await copyFile(new URL('../launcher.mjs', import.meta.url), join(directory, 'launcher.mjs'));
   await copyFile(new URL('../dashboard-server.mjs', import.meta.url), join(directory, 'dashboard-server.mjs'));
   await copyFile(new URL('../openai-summary.mjs', import.meta.url), join(directory, 'openai-summary.mjs'));
   await writeFile(join(directory, 'updates.mjs'), 'export function createUpdater() { return {}; }\n');
   await copyFile(new URL('../package.json', import.meta.url), join(directory, 'package.json'));
   await writeFile(join(directory, 'folder-picker.mjs'), 'export async function pickFolder() { return null; }\n');
 
-  function launch(port = 0) {
+  function launch(port = 0, ...argv) {
     const worker = new Worker(join(directory, 'server.mjs'), {
-      env: { ...process.env, GIT_ACTIVITY_PORT: String(port) },
+      argv,
+      env: { ...process.env, TMPDIR: directory, TEMP: directory, TMP: directory, GIT_ACTIVITY_PORT: String(port) },
       stdout: true, stderr: true,
     });
     const run = { worker, code: null, stdout: '', stderr: '' };
@@ -95,8 +97,21 @@ function pickFolder(url, body = {}, options = {}) {
 
 const selectedRelease = { version: '2.0.0', revision: 'a'.repeat(40) };
 
-async function releaseFixture(t) {
+async function releaseFixture(t, { legacyLauncher = false } = {}) {
   const app = await fixture(t);
+  if (legacyLauncher) {
+    // The v1.2 launcher remains in memory after updating. It expects the worker's first message to be a restart.
+    await writeFile(join(app.directory, 'server.mjs'), `
+      import { Worker } from 'node:worker_threads';
+      function start(port) {
+        const worker = new Worker(new URL('./dashboard-server.mjs', import.meta.url), { workerData: { port, openBrowser: false } });
+        worker.once('message', ({ restartPort }) => {
+          if (restartPort) start(restartPort);
+        });
+      }
+      start(0);
+    `);
+  }
   await writeFile(join(app.directory, 'package.json'), '{"version":"1.0.0"}');
   await writeFile(join(app.directory, 'updates.mjs'), `
     import { readFile, writeFile } from 'node:fs/promises';
@@ -164,6 +179,18 @@ test('update activates new code on the original port after an explicit release s
   assert.equal((await (await pickFolder(url)).json()).path, 'new-version');
 });
 
+test('a worker activated by a v1.2 launcher can restart again on the next in-page update', { timeout: 15000 }, async t => {
+  const { url } = await releaseFixture(t, { legacyLauncher: true });
+  const previous = await (await fetch(url + '/api/update/ready')).json();
+  const response = await fetch(url + '/api/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url },
+    body: JSON.stringify(selectedRelease),
+  });
+  assert.equal(response.status, 200);
+  await response.json();
+  assert.equal((await waitForActivation(url, previous.instanceId)).version, selectedRelease.version);
+});
+
 test('installation completes after the requesting tab disconnects', { timeout: 15000 }, async t => {
   const { run, url } = await releaseFixture(t);
   const initial = await (await fetch(`${url}/api/update/ready`)).json();
@@ -179,7 +206,7 @@ test('installation completes after the requesting tab disconnects', { timeout: 1
   assert.equal((await waitForActivation(url, initial.instanceId)).version, selectedRelease.version);
 });
 
-async function occupyPort(t, respond) {
+async function occupyPort(t, respond, port = 0) {
   const sockets = new Set();
   const server = createServer(respond);
   server.on('connection', socket => {
@@ -188,7 +215,7 @@ async function occupyPort(t, respond) {
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
+    server.listen(port, '127.0.0.1', resolve);
   });
   t.after(() => new Promise(resolve => {
     server.close(resolve);
@@ -221,6 +248,7 @@ test('activity summary and greeting helpers are served as JavaScript', { timeout
 
 const pwaAssets = [
   ['manifest.webmanifest', 'application/manifest+json'],
+  ['theme.js', 'text/javascript'],
   ['pwa.mjs', 'text/javascript'],
   ['sw.js', 'text/javascript'],
   ['offline.html', 'text/html'],
@@ -270,6 +298,7 @@ test('PWA assets serve the real manifest, service worker, offline page and corre
     assert.equal(new URL(manifest.start_url, url).origin, url);
     assert.equal(new URL(manifest.scope, url).href, `${url}/`);
     assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.launch_handler.client_mode, 'focus-existing');
     assert.ok(Array.isArray(manifest.icons));
     assert.ok(manifest.icons.some(icon => icon.sizes === '192x192' && icon.purpose !== 'maskable'));
     assert.ok(manifest.icons.some(icon => icon.sizes === '512x512' && icon.purpose !== 'maskable'));
@@ -337,13 +366,90 @@ test('a different dashboard folder cannot reuse or stop an existing instance', {
   const secondApp = await fixture(t);
   const first = firstApp.launch();
   const url = await ready(first);
-  const second = secondApp.launch(new URL(url).port);
+  const second = secondApp.launch(new URL(url).port, '--on-busy=stop');
 
   assert.equal((await second.finished).code, 1);
   assert.match(second.stderr, /Port \d+ is in use/);
   assert.doesNotMatch(second.stdout, /already running/);
   assert.equal(first.code, null);
   assert.equal((await instance(url)).directory, firstApp.directory);
+});
+
+test('the launcher can start another dashboard on a free port while keeping the original', { timeout: 10000 }, async t => {
+  const app = await fixture(t);
+  const original = await ready(app.launch());
+  const next = await ready(app.launch(new URL(original).port, '--on-busy=new'));
+  assert.notEqual(next, original);
+  assert.deepEqual(await instance(original), await instance(next));
+});
+
+test('repeat launches reuse the verified alternate port and ignore a recycled listener after stopping', { timeout: 30000 }, async t => {
+  const app = await fixture(t);
+  const methods = [];
+  const other = await occupyPort(t, (request, response) => {
+    methods.push(request.method);
+    response.end('existing service');
+  });
+  const preferred = other.address().port;
+  const first = app.launch(preferred, '--on-busy=ask');
+  const next = await ready(first);
+  const alternate = Number(new URL(next).port);
+  assert.notEqual(alternate, preferred);
+  const repeat = app.launch(preferred, '--on-busy=ask');
+  assert.equal((await repeat.finished).code, 0);
+  assert.ok(repeat.stdout.includes('already running: ' + next));
+  const restarted = app.launch(preferred, '--on-busy=restart');
+  assert.equal(await ready(restarted), next);
+  assert.equal((await first.finished).code, 0);
+  assert.equal((await app.launch(preferred, '--on-busy=stop').finished).code, 0);
+  assert.equal((await restarted.finished).code, 0);
+
+  const recycledMethods = [];
+  await occupyPort(t, (request, response) => {
+    recycledMethods.push(request.method);
+    response.setHeader('X-Dashboard-Instance', 'different-instance');
+    response.end(JSON.stringify({ app: 'git-activity-dashboard', directory: app.directory }));
+  }, alternate);
+  const fresh = await ready(app.launch(preferred, '--on-busy=ask'));
+  assert.notEqual(fresh, next);
+  assert.equal((await instance(fresh)).directory, app.directory);
+  assert.deepEqual(recycledMethods, ['GET']);
+  assert.deepEqual(methods, Array(5).fill('GET'));
+});
+
+test('restart and stop act on the selected dashboard instance and use the same port', { timeout: 15000 }, async t => {
+  const app = await fixture(t);
+  const first = app.launch();
+  const url = await ready(first);
+  const port = new URL(url).port;
+  const identity = () => fetch(url + '/api/update/ready').then(response => response.json());
+  const oldId = (await identity()).instanceId;
+  const restart = app.launch(port, '--on-busy=restart');
+  assert.equal(await ready(restart), url);
+  assert.deepEqual(await first.finished, { code: 0 });
+  const newId = (await identity()).instanceId;
+  assert.notEqual(oldId, newId);
+  for (const headers of [{}, { 'X-Dashboard-Instance': oldId }, { Origin: url, 'X-Dashboard-Instance': newId }]) {
+    const response = await fetch(url + '/api/instance/stop', { method: 'POST', headers });
+    assert.equal(response.status, 403);
+    await response.json();
+  }
+  assert.equal((await identity()).instanceId, newId);
+  assert.deepEqual(await app.launch(port, '--on-busy=stop').finished, { code: 0 });
+  assert.deepEqual(await restart.finished, { code: 0 });
+});
+
+test('older dashboards can be reopened and are never sent a shutdown request', { timeout: 10000 }, async t => {
+  const app = await fixture(t);
+  const requests = [];
+  const old = await occupyPort(t, (request, response) => {
+    requests.push([request.method, request.url]);
+    response.end(JSON.stringify({ app: 'git-activity-dashboard', directory: app.directory }));
+  });
+  const port = old.address().port;
+  assert.equal((await app.launch(port, '--on-busy=open').finished).code, 0);
+  assert.equal((await app.launch(port, '--on-busy=restart').finished).code, 1);
+  assert.deepEqual(requests, [['GET', '/api/instance'], ['GET', '/api/instance']]);
 });
 
 for (const [name, body] of [

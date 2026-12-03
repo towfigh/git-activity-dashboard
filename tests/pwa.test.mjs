@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const source = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
 const origin = 'http://127.0.0.1:4317';
-const cacheName = 'git-activity-offline-v1';
-const assetPaths = ['/offline.html', '/offline.css', '/favicon.svg'];
+const cacheName = 'git-activity-offline-v2';
+const assetPaths = ['/offline.html', '/offline.css', '/favicon.svg', '/theme.js'];
 
 function worker(initialCaches = []) {
   const listeners = new Map();
@@ -84,7 +84,7 @@ test('install precaches only offline guidance assets and allows the new worker t
   assert.deepEqual(app.precached, assetPaths);
   assert.deepEqual(app.writes, assetPaths.map(path => `${origin}${path}`));
   assert.equal(app.skipped, 1);
-  assert.equal(app.storage.get(cacheName).size, 3);
+  assert.equal(app.storage.get(cacheName).size, assetPaths.length);
 });
 
 test('root navigation uses the network without caching the dashboard shell', async () => {
@@ -96,7 +96,7 @@ test('root navigation uses the network without caching the dashboard shell', asy
   assert.equal(await result.response.text(), '<html>Live Git dashboard</html>');
   assert.deepEqual(app.fetches, [`${origin}/?view=activity`]);
   assert.deepEqual([...app.storage.get(cacheName).keys()], assetPaths.map(path => `${origin}${path}`));
-  assert.equal(app.writes.length, 3);
+  assert.equal(app.writes.length, assetPaths.length);
 });
 
 test('root navigation falls back to offline guidance only when the network fails', async () => {
@@ -111,7 +111,7 @@ test('root navigation falls back to offline guidance only when the network fails
   const serverError = await app.request('/', { mode: 'navigate' });
   assert.equal(serverError.response.status, 500);
   assert.equal(await serverError.response.text(), 'Server error');
-  assert.equal(app.writes.length, 3);
+  assert.equal(app.writes.length, assetPaths.length);
 });
 
 test('offline assets prefer current network content and fall back to the precached copy', async () => {
@@ -128,7 +128,7 @@ test('offline assets prefer current network content and fall back to the precach
     assert.equal(offline.intercepted, true);
     assert.equal(await offline.response.text(), `cached ${path}`);
   }
-  assert.equal(app.writes.length, 3);
+  assert.equal(app.writes.length, assetPaths.length);
 });
 
 test('API calls, dashboard assets, other origins, and non-GET requests bypass the worker', async () => {

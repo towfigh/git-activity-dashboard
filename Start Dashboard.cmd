@@ -12,5 +12,5 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-node "%~dp0server.mjs" --open
+node "%~dp0server.mjs" --open --on-busy=ask
 if errorlevel 1 pause

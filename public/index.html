@@ -9,6 +9,7 @@
     <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
     <link rel="manifest" href="/manifest.webmanifest">
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css">
     <script type="module" src="/pwa.mjs"></script>
     <script type="module" src="/updates.mjs"></script>
@@ -165,6 +166,25 @@
             <div><dt>Untracked files</dt><dd id="untracked-total" class="number">—</dd></div>
             <div><dt>Conflicts</dt><dd id="conflicted-total" class="number">—</dd></div>
           </dl>
+          <div class="working-tree-filters" role="group" aria-label="Filter uncommitted files">
+            <label for="working-change-filter">File change
+              <select id="working-change-filter" aria-controls="working-tree-files">
+                <option value="">All changes</option>
+                <option value="updated">Updated</option>
+                <option value="added">Added</option>
+                <option value="deleted">Removed</option>
+              </select>
+            </label>
+            <label for="working-stage-filter">Staging
+              <select id="working-stage-filter" aria-controls="working-tree-files">
+                <option value="">All files</option>
+                <option value="staged">Staged</option>
+                <option value="unstaged">Unstaged (incl. untracked)</option>
+                <option value="untracked">Untracked</option>
+              </select>
+            </label>
+            <span id="working-filter-count" class="method muted" role="status"></span>
+          </div>
           <div class="report-table-scroll working-tree-table-wrap" role="region" aria-labelledby="working-tree-heading" tabindex="0">
             <table class="report-table working-tree-table">
               <caption class="visually-hidden">Uncommitted files in the selected repositories</caption>
@@ -292,6 +312,14 @@
           <button id="save-settings" type="submit" class="primary">Save settings</button>
         </div>
       </form>
+      <div class="settings-integration settings-field">
+        <label for="theme-preference">Appearance</label>
+        <select id="theme-preference">
+          <option value="system">Use system theme</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
       <section class="settings-integration" aria-labelledby="openai-heading">
         <h3 id="openai-heading">OpenAI feature summaries</h3>
         <form id="openai-key-form" class="settings-field" autocomplete="off">

@@ -52,6 +52,13 @@ code { padding: 2px 5px; border-radius: 4px; background: #edf2f4; overflow-wrap:
 }
 .retry:hover { background: #084d41; border-color: #084d41; }
 .retry:focus-visible { outline: 3px solid #2981bb; outline-offset: 3px; }
+:root[data-theme='dark'] { color-scheme: dark; color: #e6edf2; background: #10181e; }
+:root[data-theme='dark'] .panel { border-color: #354752; background: #19252d; }
+:root[data-theme='dark'] code { background: #2b3c47; }
+:root[data-theme='dark'] .muted { color: #b1c1ca; }
+:root[data-theme='dark'] .retry { border-color: #85dac2; background: #85dac2; color: #0d2a23; }
+:root[data-theme='dark'] .retry:hover { background: #a3ead3; }
+:root[data-theme='dark'] .retry:focus-visible { outline-color: #83caff; }
 @media (max-width: 440px) {
   .local-status { display: none; }
 }

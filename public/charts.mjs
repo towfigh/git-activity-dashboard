@@ -54,7 +54,7 @@ export function renderChart(canvas, days, selected, kind) {
   context.textBaseline = 'middle';
   for (let tick = min; tick <= max; tick += step) {
     const y = Math.round(positionY(tick)) + .5;
-    context.strokeStyle = tick === 0 ? '#acbac5' : '#e7edf2';
+    context.strokeStyle = color(tick === 0 ? '--chart-axis' : '--chart-grid');
     context.beginPath();
     context.moveTo(left, y);
     context.lineTo(right, y);
@@ -65,7 +65,7 @@ export function renderChart(canvas, days, selected, kind) {
 
   if (selected >= 0) {
     const highlight = Math.max(4, cell);
-    context.fillStyle = '#e9f3f8';
+    context.fillStyle = color('--chart-selection');
     context.fillRect(xFor(selected) - highlight / 2, top, highlight, bottom - top);
   }
 

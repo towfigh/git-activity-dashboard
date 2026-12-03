@@ -16,7 +16,9 @@ On Windows, open **Start Dashboard.cmd** in the cloned folder. On macOS or Linux
 node server.mjs --open
 ```
 
-The dashboard is available at `http://127.0.0.1:4317`. Keep the terminal running while using it. Opening **Start Dashboard.cmd** again reopens the running dashboard from the same folder. If another program uses port 4317, set `GIT_ACTIVITY_PORT` to another port before starting.
+The dashboard normally opens at `http://127.0.0.1:4317`. Keep its terminal running. If **Start Dashboard.cmd** finds the same dashboard already running, press **Enter** or wait 10 seconds to reopen it. The menu also lets you start a second copy on a free port, stop the running server, or restart it on the same port. If another program owns the port, choose a free port or cancel. If the default port stays busy, the launcher checks whether the dashboard it last started on an alternate port is still running and offers to reopen it. The terminal prints the address it opens.
+
+If you still have v1.2.0 or earlier running, press **Ctrl+C** in its original terminal once, then start the dashboard again to enable the Stop and Restart options. To show the same menu on macOS or Linux, run `node server.mjs --open --on-busy=ask`. Set `GIT_ACTIVITY_PORT` before starting if you prefer a particular port.
 
 **Already using a ZIP?** Close its dashboard terminal once and clone the repository into a new folder. Start the cloned copy at the same address and port in the same browser profile to keep your saved folders and preferences. If you use a separate `dashboard.local.json` file for suggested folders, copy it into the new installation. Extracted ZIPs still run and show their update status in **Settings**.
 
@@ -32,7 +34,11 @@ Start the dashboard, then open its local address in Chrome or Edge. Click **Inst
 
 The installed app still needs **Git**, **Node.js**, and the dashboard server running on this computer to read repositories. Start **Start Dashboard.cmd** (Windows) or `node server.mjs` before opening it. Installation does not start the server automatically. If the server is stopped, the app shows a start-server page with a **Retry** link. Your folder settings stay in the same browser profile; repository activity is not saved for offline use.
 
-Keep the same address and port you used for installation. `localhost`, `127.0.0.1`, and different ports have separate browser settings and app identities. The in-page updater restarts the server and reloads the app for you. If you replace the files manually, restart the server and reload the app yourself. The offline cache contains the help page, its styling and its icon.
+Keep the same address and port you used for installation. `localhost`, `127.0.0.1`, and different ports have separate browser settings and app identities. The in-page updater restarts the server and reloads the app for you. If you replace the files manually, restart the server and reload the app yourself. The offline cache contains the help page, its styling, its theme script and its icon.
+
+## Appearance
+
+Open **Settings** and choose **Use system theme**, **Light**, or **Dark** under **Appearance**. The system option follows your device theme. The change applies immediately to the dashboard and charts, and this browser remembers the choice for the current address and port.
 
 ## Load your history
 
@@ -52,7 +58,7 @@ Use the **Refresh activity** icon in the welcome banner to pick up new commits a
 - **Uncommitted** shows the current staged, unstaged, and untracked files. Date controls are disabled because these changes have no commit date. The snapshot includes all authors and updates when you refresh activity.
 - **All changes** combines committed history in the selected dates with the current working tree in the top totals and breakdown. The uncommitted file table appears separately; charts, activity summaries, and period comparison continue to show committed history only.
 
-The uncommitted table lists each changed path, its state, and line counts. Staged and unstaged file counts can overlap when the same file has both kinds of edits. Line totals count the net change from HEAD to the working tree once, plus untracked file contents. Binary files contribute to file counts without line counts. Ignored files are excluded. Conflicts or unreadable files remain in the file counts with unavailable line counts clearly indicated. Untracked content inspection is bounded to 10 MiB per file, 64 MiB and 1,000 files per snapshot; skipped counts are disclosed. The dashboard does not stage, commit, or modify repository files.
+In the uncommitted file table, combine **File change** and **Staging** to narrow the list. Choose **Added** and **Unstaged (incl. untracked)** to see newly added files that still have unstaged changes. The matching count shows how many files are visible. The totals above the table still describe all selected repositories. The table lists each changed path, its state, and line counts. Staged and unstaged file counts can overlap when the same file has both kinds of edits. Line totals count the net change from HEAD to the working tree once, plus untracked file contents. Binary files contribute to file counts without line counts. Ignored files are excluded. Conflicts or unreadable files remain in the file counts with unavailable line counts clearly indicated. Untracked content inspection is bounded to 10 MiB per file, 64 MiB and 1,000 files per snapshot; skipped counts are disclosed. The dashboard does not stage, commit, or modify repository files.
 
 **Change breakdown** shows the count and percentage for added and removed lines in the selected dates and repositories. If a file's line counts are unavailable, an asterisk marks the totals for the files that could be counted. Line percentages and project shares appear only when the selected line counts are complete. The breakdown also shows added, removed, and updated files, with renames included under updated. The file percentages count each change per commit, so a file touched in multiple commits contributes each time.
 

@@ -25,6 +25,8 @@ const defaultRange = el('default-range');
 const from = el('from-date');
 const through = el('through-date');
 const changeScope = el('change-scope');
+const workingChangeFilter = el('working-change-filter');
+const workingStageFilter = el('working-stage-filter');
 const repositorySelection = el('repository-selection');
 const selectAllRepositories = el('repository-select-all');
 const repositorySelectionStatus = el('repository-selection-status');
@@ -261,8 +263,17 @@ function renderWorkingTree(selectedRepositories) {
     notes.push(`Snapshot: ${timestamp}. Refresh activity to update.`);
   }
   el('working-tree-note').textContent = notes.join(' ');
-  entries.sort((left, right) => left.root.localeCompare(right.root) || left.path.localeCompare(right.path));
-  el('working-tree-files').replaceChildren(...entries.map(entry => {
+  const change = workingChangeFilter.value;
+  const stage = workingStageFilter.value;
+  const matching = entries.filter(entry => {
+    const matchesChange = !change || entry.status === change;
+    const matchesStage = !stage || entry[stage] || (stage === 'unstaged' && entry.untracked);
+    return matchesChange && matchesStage;
+  });
+  el('working-filter-count').textContent = change || stage
+    ? `Showing ${number.format(matching.length)} of ${number.format(entries.length)} ${entries.length === 1 ? 'file' : 'files'}` : '';
+  matching.sort((left, right) => left.root.localeCompare(right.root) || left.path.localeCompare(right.path));
+  el('working-tree-files').replaceChildren(...matching.map(entry => {
     const row = document.createElement('tr');
     const repositoryCell = document.createElement('td');
     repositoryCell.textContent = entry.repository;
@@ -292,8 +303,9 @@ function renderWorkingTree(selectedRepositories) {
     return row;
   }));
   const empty = el('working-tree-empty');
-  empty.hidden = entries.length > 0;
+  empty.hidden = matching.length > 0;
   empty.textContent = !selectedRepositories.length ? 'No repositories selected.' :
+    entries.length ? 'No files match these filters.' :
     available ? 'Working tree is clean. No uncommitted changes.' : 'Working-tree data is unavailable.';
   return { ...totals, available };
 }
@@ -398,6 +410,10 @@ function syncScopeControls() {
   for (const control of [...datePresets, from, through, summaryPeriod]) control.disabled = activityLoading || currentOnly;
 }
 
+function getSelectedRepositories() {
+  return repositories.filter(repository => !selectedRepoRoots || selectedRepoRoots.has(repository.root));
+}
+
 function refreshCharts() {
   const currentDay = dayFormat.format(new Date());
   const dayChanged = currentDay !== today;
@@ -421,7 +437,7 @@ function refreshCharts() {
   document.querySelector('.breakdown').hidden = !validRange;
   el('project-breakdown').hidden = !validRange;
   el('working-tree').hidden = !includeWorkingTree || !validRange;
-  const selectedRepositories = repositories.filter(repo => !selectedRepoRoots || selectedRepoRoots.has(repo.root));
+  const selectedRepositories = getSelectedRepositories();
   renderGreeting(selectedRepositories);
   const historyAvailable = selectedRepositories.every(repo => !repo.historyError);
   const showFeatureSummary = includeHistory && validRange && historyAvailable;
@@ -508,7 +524,7 @@ function setDateLimits() {
 
 function syncRepositorySelection() {
   const loadedRoots = new Set(repositories.map(repository => repository.root));
-  const selected = repositories.filter(repository => !selectedRepoRoots || selectedRepoRoots.has(repository.root)).length;
+  const selected = getSelectedRepositories().length;
   selectAllRepositories.checked = repositories.length > 0 && selected === repositories.length;
   selectAllRepositories.indeterminate = selected > 0 && selected < repositories.length;
   selectAllRepositories.disabled = activityLoading || !repositories.length;
@@ -731,7 +747,7 @@ function setActivityLoading(loading) {
   el('activity-loading-status').textContent = loading ? 'Loading Git activity…' : '';
   refreshButton.disabled = loading;
   refreshButton.setAttribute('aria-busy', String(loading));
-  for (const control of [...settingsTriggers, ...datePresets, from, through, summaryPeriod]) {
+  for (const control of [...settingsTriggers, ...datePresets, from, through, summaryPeriod, workingChangeFilter, workingStageFilter]) {
     control.disabled = loading;
   }
   syncScopeControls();
@@ -881,6 +897,9 @@ for (const field of [from, through]) {
   });
 }
 summaryPeriod.addEventListener('change', refreshCharts);
+for (const filter of [workingChangeFilter, workingStageFilter]) {
+  filter.addEventListener('change', () => renderWorkingTree(getSelectedRepositories()));
+}
 changeScope.addEventListener('change', () => {
   settings.changeScope = changeScope.value;
   if (settingsSaved) {
@@ -952,6 +971,7 @@ document.addEventListener('pointerdown', event => {
 });
 window.addEventListener('scroll', hideChartDetails, { passive: true });
 window.addEventListener('resize', hideChartDetails);
+window.addEventListener('dashboard-theme-change', draw);
 function scheduleDateRollover() {
   const now = new Date();
   if (dayFormat.format(now) !== today) refreshCharts();

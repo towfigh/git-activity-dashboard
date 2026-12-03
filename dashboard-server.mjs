@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -7,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pickFolder } from './folder-picker.mjs';
 import { summarizeCommits } from './openai-summary.mjs';
+import { handleOccupied, openDashboard, rememberAlternate } from './launcher.mjs';
 import { createUpdater } from './updates.mjs';
 
 const project = dirname(fileURLToPath(import.meta.url));
@@ -15,7 +15,7 @@ const appId = 'git-activity-dashboard';
 const historyUrl = new URL('./git-history.mjs', import.meta.url);
 let pickerBusy = false;
 let installing = false;
-let restarting = false;
+let closingMessage = '';
 let openAiKey = '';
 let pendingSummary;
 const loadedRoots = new Set();
@@ -24,6 +24,7 @@ const { version } = JSON.parse(await readFile(new URL('./package.json', import.m
 const updater = await createUpdater(project);
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/theme.js', ['theme.js', 'text/javascript; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/charts.mjs', ['charts.mjs', 'text/javascript; charset=utf-8']],
   ['/activity-summary.mjs', ['activity-summary.mjs', 'text/javascript; charset=utf-8']],
@@ -183,7 +184,7 @@ async function selectFolder(request, response) {
   if (typeof initialPath !== 'string' || initialPath.length > 32768 || initialPath.includes('\0')) {
     throw new Error('Enter a valid initial folder path.');
   }
-  if (installing || restarting) return json(response, 409, { error: 'An update is already in progress.' });
+  if (installing || closingMessage) return json(response, 409, { error: 'An update or shutdown is in progress.' });
   if (pickerBusy) return json(response, 409, { error: 'A folder selection window is already open. Finish or cancel it first.' });
   if (response.destroyed || request.aborted) return;
   const controller = new AbortController();
@@ -216,7 +217,7 @@ async function applyUpdate(request, response) {
       Object.keys(input).length !== 2) {
     return json(response, 400, { error: 'Choose a version offered by the dashboard.' });
   }
-  if (restarting || installing || pickerBusy) {
+  if (closingMessage || installing || pickerBusy) {
     return json(response, 409, { state: 'blocked', currentVersion: version,
       message: pickerBusy ? 'Finish choosing a folder before updating.' : 'An update is already in progress.' });
   }
@@ -224,26 +225,41 @@ async function applyUpdate(request, response) {
   try {
     const result = await updater.apply({ version: input.version, revision: input.revision });
     if (result.state !== 'updated') return json(response, 409, result);
-    restarting = true;
+    closingMessage = 'Restarting the dashboard.';
     try {
       response.setHeader('Connection', 'close');
       json(response, 200, { ...result, previousInstanceId: instanceId });
     } finally {
       // Finish flushing the acknowledgement even if the browser closed while Git was working.
       const boundPort = server.address().port;
-      server.close(() => {
-        parentPort.postMessage({ restartPort: boundPort });
-      });
-      server.closeIdleConnections?.();
-      // Node 18 can retain idle keep-alive connections while draining active requests.
-      const drain = setTimeout(() => {
-        for (const socket of sockets) socket.destroy();
-      }, 5000);
-      drain.unref();
+      closeServer(() => parentPort.postMessage({ restartPort: boundPort }));
     }
   } finally {
     installing = false;
   }
+}
+
+function closeServer(onClosed) {
+  server.close(onClosed);
+  server.closeIdleConnections?.();
+  // Let the acknowledgement drain before expiring lingering connections on Node 18.
+  const drain = setTimeout(() => {
+    for (const socket of sockets) socket.destroy();
+  }, 5000);
+  drain.unref();
+}
+
+function stopInstance(request, response) {
+  if (request.headers.origin !== undefined || request.headers['x-dashboard-instance'] !== instanceId) {
+    return json(response, 403, { error: 'Close this dashboard from its launcher.' });
+  }
+  if (installing || pickerBusy || pendingSummary) {
+    return json(response, 409, { error: 'Finish the current update, folder selection, or feature summary before closing the dashboard.' });
+  }
+  closingMessage = 'Closing the dashboard.';
+  response.setHeader('Connection', 'close');
+  json(response, 200, { stopped: instanceId });
+  closeServer();
 }
 
 const port = workerData.port;
@@ -254,7 +270,7 @@ const defaults = await loadDefaults();
 const sockets = new Set();
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
-  if (restarting) return json(response, 503, { error: 'Restarting the dashboard.' });
+  if (closingMessage) return json(response, 503, { error: closingMessage });
   const hosts = [`127.0.0.1:${server.address().port}`, `localhost:${server.address().port}`];
   const origin = request.headers.origin;
   if (!hosts.includes(request.headers.host) || (origin && !hosts.some(host => origin === `http://${host}`))) {
@@ -274,8 +290,10 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'POST' && path === '/api/update') return await applyUpdate(request, response);
     if (request.method === 'GET' && path === '/api/instance') {
+      response.setHeader('X-Dashboard-Instance', instanceId);
       return json(response, 200, { app: appId, directory: project });
     }
+    if (request.method === 'POST' && path === '/api/instance/stop') return stopInstance(request, response);
     if (request.method === 'GET' && path === '/api/defaults') return json(response, 200, { repositories: defaults });
     if (request.method === 'GET' && path === '/api/openai/settings') {
       return json(response, 200, { configured: Boolean(openAiKey) });
@@ -301,43 +319,22 @@ server.on('connection', socket => {
   socket.once('close', () => sockets.delete(socket));
 });
 
-function openDashboard(url) {
-  if (!workerData.openBrowser) return;
-  const program = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-  const browser = spawn(program, [url], { detached: true, stdio: 'ignore', windowsHide: true });
-  browser.on('error', () => console.log(`Open ${url} in your browser.`));
-  browser.unref();
-}
-
-async function isThisDashboard(url) {
-  try {
-    const response = await fetch(`${url}/api/instance`, {
-      signal: AbortSignal.timeout(1500), redirect: 'error',
+server.on('error', error => {
+  if (error.code === 'EADDRINUSE') {
+    if (workerData.handlesOccupiedPort) return parentPort.postMessage({ occupiedPort: port });
+    // A launcher from before the in-page update only understands a restart message.
+    handleOccupied(port, 'open', workerData.openBrowser).catch(failure => {
+      console.error(failure.message);
+      process.exitCode = 1;
     });
-    if (!response.ok) return false;
-    const instance = await response.json();
-    const normalize = path => process.platform === 'win32' ? path.toLowerCase() : path;
-    return instance.app === appId && typeof instance.directory === 'string' &&
-      normalize(instance.directory) === normalize(project);
-  } catch {
-    return false;
-  }
-}
-
-server.on('error', async error => {
-  const url = `${appUrl}:${port}`;
-  if (error.code === 'EADDRINUSE' && await isThisDashboard(url)) {
-    console.log(`Git activity dashboard is already running: ${url}`);
-    openDashboard(url);
     return;
   }
-  console.error(error.code === 'EADDRINUSE'
-    ? `Port ${port} is in use by another program or an older dashboard. Close the earlier Git Activity terminal and try again, or set GIT_ACTIVITY_PORT.`
-    : error.message);
+  console.error(error.message);
   process.exitCode = 1;
 });
-server.listen(port, '127.0.0.1', () => {
-  const url = `${appUrl}:${server.address().port}`;
-  console.log(`Git activity dashboard: ${url}`);
-  openDashboard(url);
+server.listen(port, '127.0.0.1', async () => {
+  const listeningPort = server.address().port;
+  await rememberAlternate(workerData.preferredPort, listeningPort, instanceId);
+  console.log(`Git activity dashboard: ${appUrl}:${listeningPort}`);
+  if (workerData.openBrowser) openDashboard(`${appUrl}:${listeningPort}`);
 });

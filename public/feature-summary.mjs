@@ -2,11 +2,14 @@ export function setupFeatureSummary(openSettings) {
   const el = id => document.getElementById(id);
   const key = el('openai-key');
   const keyStatus = el('openai-key-status');
+  const removeKey = el('remove-openai-key');
   const configure = el('configure-feature-summary');
   const generate = el('generate-feature-summary');
   const status = el('feature-summary-status');
   const result = el('feature-summary-result');
   let configured;
+  let confirmedKeyMessage = '';
+  let removeOnSave = false;
   let savingKey = false;
   let keyRequest = 0;
   let selection = '';
@@ -24,10 +27,19 @@ export function setupFeatureSummary(openSettings) {
     generate.disabled = !selection || configured !== true || savingKey || Boolean(activeRequest);
     generate.textContent = activeRequest ? 'Generating…' : 'Generate summary';
     generate.setAttribute('aria-busy', String(Boolean(activeRequest)));
-    el('remove-openai-key').hidden = !configured;
-    el('remove-openai-key').disabled = savingKey;
-    el('save-openai-key').disabled = savingKey || !key.value.trim();
+    removeKey.hidden = !configured && !removeOnSave;
+    removeKey.disabled = savingKey;
+    removeKey.textContent = removeOnSave ? 'Undo removal' : 'Remove key';
     key.disabled = savingKey;
+    key.placeholder = removeOnSave ? 'Enter a replacement key' : configured ? 'Leave blank to keep the current key' : 'Enter an API key';
+  }
+
+  function renderKeyDraft() {
+    let message = confirmedKeyMessage;
+    if (removeOnSave) message = 'Save settings to remove the key.';
+    else if (key.value.trim()) message = 'Save settings to use this key.';
+    feedback(keyStatus, message);
+    renderControls();
   }
 
   function resetSummary() {
@@ -49,12 +61,11 @@ export function setupFeatureSummary(openSettings) {
   }
 
   async function syncKey(apiKey) {
-    if (savingKey) return;
+    if (savingKey) return false;
     const saving = apiKey !== undefined;
     const request = ++keyRequest;
     savingKey = saving;
     if (saving) {
-      key.value = '';
       resetSummary();
       feedback(keyStatus, apiKey ? 'Saving key…' : 'Removing key…');
     }
@@ -68,19 +79,34 @@ export function setupFeatureSummary(openSettings) {
       }
       const response = await fetch('/api/openai/settings', options);
       const data = await response.json();
-      if (request !== keyRequest) return;
-      if (!response.ok || typeof data.configured !== 'boolean') {
-        throw new Error(data.error || 'Could not read API key settings.');
+      if (request !== keyRequest) return false;
+      if (saving && response.status === 400) {
+        feedback(keyStatus, 'Enter a valid OpenAI API key.', true);
+        return false;
+      }
+      if (!response.ok || typeof data?.configured !== 'boolean' || (saving && data.configured !== Boolean(apiKey))) {
+        throw new Error();
+      }
+      if (saving) {
+        key.value = '';
+        removeOnSave = false;
       }
       if (configured !== data.configured) resetSummary();
       configured = data.configured;
-      feedback(keyStatus, configured ? 'A key is saved for this server session.' : 'No API key saved.');
-    } catch (error) {
-      if (request !== keyRequest) return;
+      const persistent = data.persistent === true;
+      el('openai-key-storage').textContent = persistent
+        ? 'Your key stays in your user account on this computer through dashboard updates and restarts.'
+        : 'Restart the dashboard server, then save your key to keep it through updates.';
+      const configuredMessage = persistent ? 'An API key is saved on this computer.' : 'An API key is active for this server session only.';
+      confirmedKeyMessage = configured ? configuredMessage : 'No API key saved.';
+      renderKeyDraft();
+      return true;
+    } catch {
+      if (request !== keyRequest) return false;
       if (configured === undefined) configured = false;
-      resetSummary();
-      feedback(keyStatus, error instanceof TypeError || error instanceof SyntaxError ?
-        'Could not confirm the key settings. Check the local dashboard server and try again.' : error.message, true);
+      const message = saving ? 'Could not save the API key settings. Try again.' : 'Could not read the key settings. Check the local dashboard server and try again.';
+      if (saving || (!removeOnSave && !key.value.trim())) feedback(keyStatus, message, true);
+      return false;
     } finally {
       if (request === keyRequest) {
         savingKey = false;
@@ -128,15 +154,26 @@ export function setupFeatureSummary(openSettings) {
     }
   }
 
-  el('openai-key-form').addEventListener('submit', event => {
-    event.preventDefault();
-    if (key.value.trim()) void syncKey(key.value.trim());
+  async function saveKeyDraft() {
+    if (savingKey) return false;
+    const draft = key.value.trim();
+    if (!removeOnSave && !draft) return true;
+    return syncKey(removeOnSave ? '' : draft);
+  }
+
+  key.addEventListener('input', () => {
+    if (key.value.trim()) removeOnSave = false;
+    renderKeyDraft();
   });
-  key.addEventListener('input', renderControls);
-  el('remove-openai-key').addEventListener('click', () => void syncKey(''));
+  removeKey.addEventListener('click', () => {
+    key.value = '';
+    removeOnSave = !removeOnSave;
+    renderKeyDraft();
+  });
   el('settings-dialog').addEventListener('close', () => {
     key.value = '';
-    renderControls();
+    removeOnSave = false;
+    renderKeyDraft();
   });
   configure.addEventListener('click', () => {
     openSettings(configure);
@@ -144,5 +181,5 @@ export function setupFeatureSummary(openSettings) {
   });
   generate.addEventListener('click', generateSummary);
   void syncKey();
-  return { setSelection, refreshKeyStatus: () => syncKey() };
+  return { setSelection, refreshKeyStatus: () => syncKey(), saveKeyDraft };
 }

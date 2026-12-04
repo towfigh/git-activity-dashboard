@@ -1,6 +1,6 @@
-const cacheName = 'git-activity-offline-v2';
+const cacheName = 'git-activity-offline-v3';
 const cachePrefix = 'git-activity-offline-';
-const offlineAssets = ['/offline.html', '/offline.css', '/favicon.svg', '/theme.js'];
+const offlineAssets = ['/offline.html', '/offline.css', '/favicon.svg', '/pwa.mjs'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

@@ -16,6 +16,12 @@ class Element extends EventTarget {
   removeAttribute(name) { this.attributes.delete(name); }
   querySelectorAll() { return []; }
   getBoundingClientRect() { return { width: 0, height: 0 }; }
+  focus() { document.activeElement = this; }
+  showModal() { this.open = true; }
+  close() {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  }
 }
 
 // Run the real dashboard event handlers with an in-memory DOM and local API response.
@@ -32,6 +38,7 @@ export async function openDashboard(t, repositories, { scope = 'committed', time
     return button;
   });
   const settings = JSON.stringify({ folders: repositories.map(repo => repo.root), changeScope: scope, email, defaultRange });
+  const storage = new Map([['git-activity-dashboard-settings', settings]]);
   const document = Object.assign(new EventTarget(), {
     createElement: () => new Element(),
     getElementById: el,
@@ -41,12 +48,12 @@ export async function openDashboard(t, repositories, { scope = 'committed', time
   const globals = {
     document,
     window: Object.assign(new EventTarget(), { setTimeout() {}, clearTimeout() {}, ...timers }),
-    localStorage: { getItem: () => settings, setItem() {} },
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     ResizeObserver: class { observe() {} },
     fetch: async (path, options) => {
       if (path === '/api/activity') return { ok: true, json: async () => ({ repositories, errors: [] }) };
       if (apiFetch) return apiFetch(path, options);
-      if (path === '/api/openai/settings') return { ok: true, json: async () => ({ configured: false }) };
+      if (path === '/api/openai/settings') return { ok: true, json: async () => ({ configured: false, persistent: true }) };
       throw new Error('Unexpected dashboard request ' + path);
     },
   };
@@ -60,5 +67,5 @@ export async function openDashboard(t, repositories, { scope = 'committed', time
   }
   await import(`../../public/app.mjs?test=${++dashboardInstance}`);
   await new Promise(resolve => setImmediate(resolve));
-  return { el, presets };
+  return { el, presets, storage };
 }

@@ -81,6 +81,7 @@ let draftFolders = [];
 let editingFolder = '';
 let settingsTrigger = settingsButton;
 let pendingFolderPick;
+let savingSettings = false;
 let activityLoading = false;
 let shownDays = [];
 let selectedDay = -1;
@@ -302,6 +303,7 @@ function renderWorkingTree(selectedRepositories) {
     }
     return row;
   }));
+  el('working-tree-table-wrap').hidden = matching.length === 0;
   const empty = el('working-tree-empty');
   empty.hidden = matching.length > 0;
   empty.textContent = !selectedRepositories.length ? 'No repositories selected.' :
@@ -347,6 +349,7 @@ function renderGreeting(selectedRepositories) {
     repositories: selectedRepositories, today: dayFormat.format(now), hour: now.getHours(),
     name: greetingName(repositories, settings.displayName), seed: greetingSeed,
   });
+  el('greeting-emoji').textContent = greeting.emoji;
   el('greeting-message').textContent = greeting.message;
   el('greeting-context').textContent = greeting.context;
 }
@@ -820,9 +823,9 @@ async function loadActivity() {
   }
 }
 
-el('settings-form').addEventListener('submit', event => {
+el('settings-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (activityLoading || pendingFolderPick) return;
+  if (activityLoading || pendingFolderPick || savingSettings) return;
   if ((editingFolder || folderPath.value.trim()) && !applyFolderEntry()) {
     folderPath.focus();
     return;
@@ -837,6 +840,21 @@ el('settings-form').addEventListener('submit', event => {
     folders: [...draftFolders], email: email.value.trim(), displayName: displayName.value.trim(),
     defaultRange: defaultRange.value, changeScope: changeScope.value,
   };
+  savingSettings = true;
+  settingsFields.disabled = saveButton.disabled = cancelButton.disabled = true;
+  saveButton.setAttribute('aria-busy', 'true');
+  let keySaved;
+  try {
+    keySaved = await featureSummary.saveKeyDraft();
+  } finally {
+    savingSettings = false;
+    settingsFields.disabled = saveButton.disabled = cancelButton.disabled = false;
+    saveButton.removeAttribute('aria-busy');
+  }
+  if (!keySaved) {
+    el('openai-key').focus();
+    return;
+  }
   const foldersChanged = settings.folders.length !== next.folders.length ||
     next.folders.some((path, index) => path !== settings.folders[index]);
   const sourceChanged = foldersChanged || settings.email !== next.email;
@@ -867,6 +885,7 @@ for (const trigger of settingsTriggers) {
 refreshButton.addEventListener('click', loadActivity);
 browseFolderButton.addEventListener('click', browseFolder);
 function cancelSettings() {
+  if (savingSettings) return;
   pendingFolderPick?.abort();
   closeSettings();
 }

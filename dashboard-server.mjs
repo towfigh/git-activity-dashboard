@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pickFolder } from './folder-picker.mjs';
+import { createOpenAiKeyStore } from './openai-key-store.mjs';
 import { summarizeCommits } from './openai-summary.mjs';
 import { handleOccupied, openDashboard, rememberAlternate } from './launcher.mjs';
 import { createUpdater } from './updates.mjs';
@@ -16,7 +17,7 @@ const historyUrl = new URL('./git-history.mjs', import.meta.url);
 let pickerBusy = false;
 let installing = false;
 let closingMessage = '';
-let openAiKey = '';
+const keyStore = createOpenAiKeyStore();
 let pendingSummary;
 const loadedRoots = new Set();
 const instanceId = randomUUID();
@@ -122,6 +123,14 @@ function calendarDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function keyStorageError(response) {
+  return json(response, 500, { error: 'Could not access the saved OpenAI API key. Check access to your local settings and try again.' });
+}
+
+function missingKey(response) {
+  return json(response, 409, { error: 'Add an OpenAI API key in Settings.' });
+}
+
 async function featureSummary(request, response, path) {
   if (request.headers.origin !== `http://${request.headers.host}`) {
     return json(response, 403, { error: 'Use the feature summary from this dashboard.' });
@@ -135,11 +144,20 @@ async function featureSummary(request, response, path) {
         !/^[\x21-\x7e]*$/.test(input.apiKey.trim())) {
       return json(response, 400, { error: 'Enter a valid OpenAI API key.' });
     }
+    const key = input.apiKey.trim();
+    try {
+      await keyStore.write(key);
+    } catch {
+      return keyStorageError(response);
+    }
     pendingSummary?.abort();
-    openAiKey = input.apiKey.trim();
-    return json(response, 200, { configured: Boolean(openAiKey) });
+    return json(response, 200, { configured: Boolean(key), persistent: true });
   }
-  if (!openAiKey) return json(response, 409, { error: 'Add an OpenAI API key in Settings.' });
+  try {
+    if (!await keyStore.has()) return missingKey(response);
+  } catch {
+    return keyStorageError(response);
+  }
   if (pendingSummary) return json(response, 409, { error: 'A feature summary is already being generated.' });
   const selection = activitySelection(input);
   if (selection.repositories.some(root => !loadedRoots.has(root))) {
@@ -162,8 +180,15 @@ async function featureSummary(request, response, path) {
       throw new Error('Could not read the selected commit titles. Check your Git author email and refresh activity.');
     });
     if (controller.signal.aborted) throw new Error('Summary request canceled.');
-    deadline = setTimeout(cancel, 45000);
-    const summary = commits.length ? await summarizeCommits(openAiKey, commits, controller.signal) : '';
+    let summary = '';
+    if (commits.length) {
+      const key = await keyStore.read().catch(() => null);
+      if (key === null) return keyStorageError(response);
+      if (!key) return missingKey(response);
+      if (controller.signal.aborted) throw new Error('Summary request canceled.');
+      deadline = setTimeout(cancel, 45000);
+      summary = await summarizeCommits(key, commits, controller.signal);
+    }
     if (!response.destroyed) json(response, 200, { summary, commitCount: commits.length, truncated });
   } catch (error) {
     if (!response.destroyed) json(response, 502, { error: error.message });
@@ -296,7 +321,11 @@ const server = createServer(async (request, response) => {
     if (request.method === 'POST' && path === '/api/instance/stop') return stopInstance(request, response);
     if (request.method === 'GET' && path === '/api/defaults') return json(response, 200, { repositories: defaults });
     if (request.method === 'GET' && path === '/api/openai/settings') {
-      return json(response, 200, { configured: Boolean(openAiKey) });
+      try {
+        return json(response, 200, { configured: await keyStore.has(), persistent: true });
+      } catch {
+        return keyStorageError(response);
+      }
     }
     if (request.method === 'POST' && (path === '/api/openai/settings' || path === '/api/feature-summary')) {
       return await featureSummary(request, response, path);

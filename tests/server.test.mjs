@@ -10,15 +10,20 @@ import { Worker } from 'node:worker_threads';
 const source = new URL('../server.mjs', import.meta.url);
 
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'git-activity-server-'));
+  const root = await mkdtemp(join(tmpdir(), 'git-activity-server-'));
+  const directory = join(root, 'dashboard');
+  const config = join(root, 'account');
+  await mkdir(directory);
+  await mkdir(config);
   const workers = [];
   t.after(async () => {
     await Promise.all(workers.map(worker => worker.terminate()));
-    await rm(directory, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   });
   await copyFile(source, join(directory, 'server.mjs'));
   await copyFile(new URL('../launcher.mjs', import.meta.url), join(directory, 'launcher.mjs'));
   await copyFile(new URL('../dashboard-server.mjs', import.meta.url), join(directory, 'dashboard-server.mjs'));
+  await copyFile(new URL('../openai-key-store.mjs', import.meta.url), join(directory, 'openai-key-store.mjs'));
   await copyFile(new URL('../openai-summary.mjs', import.meta.url), join(directory, 'openai-summary.mjs'));
   await writeFile(join(directory, 'updates.mjs'), 'export function createUpdater() { return {}; }\n');
   await copyFile(new URL('../package.json', import.meta.url), join(directory, 'package.json'));
@@ -27,7 +32,8 @@ async function fixture(t) {
   function launch(port = 0, ...argv) {
     const worker = new Worker(join(directory, 'server.mjs'), {
       argv,
-      env: { ...process.env, TMPDIR: directory, TEMP: directory, TMP: directory, GIT_ACTIVITY_PORT: String(port) },
+      env: { ...process.env, TMPDIR: directory, TEMP: directory, TMP: directory,
+        LOCALAPPDATA: config, XDG_CONFIG_HOME: config, HOME: config, USERPROFILE: config, GIT_ACTIVITY_PORT: String(port) },
       stdout: true, stderr: true,
     });
     const run = { worker, code: null, stdout: '', stderr: '' };
@@ -97,6 +103,13 @@ function pickFolder(url, body = {}, options = {}) {
 
 const selectedRelease = { version: '2.0.0', revision: 'a'.repeat(40) };
 
+function postDashboard(url, path, body, headers) {
+  return fetch(url + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url, ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
 async function releaseFixture(t, { legacyLauncher = false } = {}) {
   const app = await fixture(t);
   if (legacyLauncher) {
@@ -155,7 +168,7 @@ async function waitForActivation(url, previousInstanceId) {
   throw new Error('Updated server did not become ready on its original port.');
 }
 
-test('update activates new code on the original port after an explicit release selection', { timeout: 15000 }, async t => {
+test('update activates new code on the original port and retains the saved OpenAI key', { timeout: 20000 }, async t => {
   const { url } = await releaseFixture(t);
   const getStatus = async (suffix = '') => (await fetch(`${url}/api/update${suffix}`)).json();
   const initial = await (await fetch(`${url}/api/update/ready`)).json();
@@ -171,10 +184,14 @@ test('update activates new code on the original port after an explicit release s
   assert.equal((await apply({ ...selectedRelease, revision: 'b'.repeat(40) }, { Origin: url })).status, 409);
   assert.deepEqual(await (await fetch(`${url}/api/update/ready`)).json(), initial);
 
+  const settings = '/api/openai/settings';
+  const saved = { configured: true, persistent: true };
+  assert.deepEqual(await (await postDashboard(url, settings, { apiKey: 'dummy-update-test' })).json(), saved);
   const result = await apply(selectedRelease, { Origin: url });
   assert.equal(result.status, 200);
   assert.deepEqual(await result.json(), { state: 'updated', version: selectedRelease.version, previousInstanceId: initial.instanceId });
   assert.equal((await waitForActivation(url, initial.instanceId)).version, selectedRelease.version);
+  assert.deepEqual(await (await fetch(url + settings)).json(), saved);
   assert.equal((await getStatus()).state, 'current');
   assert.equal((await (await pickFolder(url)).json()).path, 'new-version');
 });
@@ -535,7 +552,7 @@ test('instance discovery retains local host and origin restrictions', { timeout:
   assert.equal(status, 403);
 });
 
-test('OpenAI settings stay local and generation uses the selected loaded Git history', async t => {
+test('saved OpenAI settings survive relaunch, respect edits from other ports and use selected Git history', async t => {
   const app = await fixture(t);
   await writeFile(join(app.directory, 'git-history.mjs'), `
     export async function readRepository(root) { return { root }; }
@@ -553,13 +570,11 @@ test('OpenAI settings stay local and generation uses the selected loaded Git his
       return 'Added the timeline.';
     }
   `);
-  const url = await ready(app.launch());
+  const first = app.launch();
+  let url = await ready(first);
   const settings = '/api/openai/settings';
   const summary = '/api/feature-summary';
-  const post = (path, body, headers) => fetch(url + path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url, ...headers },
-    body: JSON.stringify(body),
-  });
+  const post = (path, body, headers) => postDashboard(url, path, body, headers);
   const readSettings = async () => {
     const response = await fetch(url + settings);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -567,7 +582,9 @@ test('OpenAI settings stay local and generation uses the selected loaded Git his
   };
   const filters = { repositories: ['sample-repo'], email: 'user@example.test', timeZone: 'America/Toronto',
     from: '2026-02-01', through: '2026-02-28' };
-  assert.deepEqual(await readSettings(), { configured: false });
+  const saved = { configured: true, persistent: true };
+  const cleared = { configured: false, persistent: true };
+  assert.deepEqual(await readSettings(), cleared);
   assert.equal((await post(summary, filters)).status, 409);
   for (const path of [settings, summary]) {
     assert.equal((await post(path, {}, { Origin: 'null' })).status, 403);
@@ -580,10 +597,12 @@ test('OpenAI settings stay local and generation uses the selected loaded Git his
   });
   assert.equal(malformed.status, 400);
   assert.doesNotMatch(await malformed.text(), /private-malformed-input/);
-  for (const apiKey of ['original', 'replacement']) {
-    assert.deepEqual(await (await post(settings, { apiKey })).json(), { configured: true });
-  }
-  assert.deepEqual(await readSettings(), { configured: true });
+  assert.deepEqual(await (await post(settings, { apiKey: 'original' })).json(), saved);
+  await first.worker.terminate();
+  url = await ready(app.launch());
+  assert.deepEqual(await readSettings(), saved);
+  const secondPort = await ready(app.launch());
+  assert.deepEqual(await (await postDashboard(secondPort, settings, { apiKey: 'replacement' })).json(), saved);
   assert.equal((await post(summary, filters)).status, 400);
   assert.equal((await post('/api/activity', filters)).status, 200);
   assert.equal((await post(summary, { ...filters, from: '2026-02-30' })).status, 400);
@@ -594,8 +613,42 @@ test('OpenAI settings stay local and generation uses the selected loaded Git his
   assert.deepEqual(await (await post(summary, { ...filters, from: filters.through })).json(), {
     summary: '', commitCount: 0, truncated: false,
   });
-  assert.deepEqual(await (await post(settings, { apiKey: '' })).json(), { configured: false });
+  assert.deepEqual(await (await postDashboard(secondPort, settings, { apiKey: '' })).json(), cleared);
+  assert.deepEqual(await readSettings(), cleared);
   assert.equal((await post(summary, filters)).status, 409);
+});
+
+test('key storage failures keep the last saved setting and withhold private error details', async t => {
+  const app = await fixture(t);
+  await writeFile(join(app.directory, 'openai-key-store.mjs'), `
+    let configured = true;
+    export function createOpenAiKeyStore() {
+      return {
+        async has() { return configured; },
+        async read() { throw new Error('private-read-error'); },
+        async write(key) {
+          if (key) throw new Error('private-write-error: ' + key);
+          configured = false;
+        }
+      };
+    }
+  `);
+  await writeFile(join(app.directory, 'git-history.mjs'), `
+    export async function readRepository(root) { return { root }; }
+    export async function readSummaryCommits() { return { commits: ['Test change'], truncated: false }; }
+  `);
+  const url = await ready(app.launch());
+  const settings = '/api/openai/settings';
+  const filters = { repositories: ['sample-repo'], from: '2026-02-01', through: '2026-02-28' };
+  const failedSave = await postDashboard(url, settings, { apiKey: 'dummy-sensitive-input' });
+  assert.equal(failedSave.status, 500);
+  assert.doesNotMatch(await failedSave.text(), /dummy-sensitive-input|private-write-error/);
+  assert.deepEqual(await (await fetch(url + settings)).json(), { configured: true, persistent: true });
+  assert.equal((await postDashboard(url, '/api/activity', filters)).status, 200);
+  const failedRead = await postDashboard(url, '/api/feature-summary', filters);
+  assert.equal(failedRead.status, 500);
+  assert.doesNotMatch(await failedRead.text(), /private-read-error/);
+  assert.deepEqual(await (await postDashboard(url, settings, { apiKey: '' })).json(), { configured: false, persistent: true });
 });
 
 test('folder picker accepts an initial folder and returns the selected path', { timeout: 10000 }, async t => {

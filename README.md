@@ -38,7 +38,7 @@ Keep the same address and port you used for installation. `localhost`, `127.0.0.
 
 ## Appearance
 
-Open **Settings** and choose **Use system theme**, **Light**, or **Dark** under **Appearance**. The system option follows your device theme. The change applies immediately to the dashboard and charts, and this browser remembers the choice for the current address and port.
+Use the moon button beside **Settings** in the dashboard header to switch to dark mode, or the sun button to switch to light mode. The dashboard follows your device theme until you choose one. This browser remembers your choice for the current address and port.
 
 ## Load your history
 
@@ -80,7 +80,11 @@ The app reads the current branch in each repository and groups matching non-merg
 
 ## Summarize features from commits
 
-In **Settings → OpenAI feature summaries**, enter your OpenAI API key and click **Save key**. The key stays in memory on the local server until you remove it or restart the dashboard.
+In **Settings → OpenAI feature summaries**, enter your OpenAI API key and click **Save settings**. The dashboard saves it under your operating-system account, outside the Git checkout, so it survives restarts and updates. Leave the field blank to keep a saved key, enter a new key to replace it, or select **Remove key**. Changes take effect when you save. Each computer needs its own setup.
+
+If you used v1.3.0 or earlier, enter the key once after installing v1.3.1. Those versions kept the key only in memory.
+
+Windows encrypts the saved key with DPAPI for the current Windows user. On macOS and Linux, the dashboard stores the key as plain text in an owner-only configuration file.
 
 Select the repositories and dates you want, then click **Generate summary** in the **Feature summary** panel. For a daily work summary, choose **Today**. OpenAI receives up to 100 matching commit titles and uses them to describe features and fixes. The dashboard applies your Git author filter locally. Code, diffs, folder paths, and uncommitted edits aren't collected for the request. Any information you write in a commit title is part of that title.
 

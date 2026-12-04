@@ -9,9 +9,8 @@
     <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
     <link rel="manifest" href="/manifest.webmanifest">
-    <script src="/theme.js"></script>
+    <script src="/pwa.mjs"></script>
     <link rel="stylesheet" href="/styles.css">
-    <script type="module" src="/pwa.mjs"></script>
     <script type="module" src="/updates.mjs"></script>
     <script type="module" src="/app.mjs"></script>
   </head>
@@ -27,6 +26,15 @@
         <button id="install-app" class="install-button" type="button" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"></path></svg>
           Install app
+        </button>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark theme" title="Switch to dark theme" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path class="theme-moon" d="M20.9 13.1A9 9 0 0 1 10.9 3.1a9 9 0 1 0 10 10Z"></path>
+            <g class="theme-sun">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+            </g>
+          </svg>
         </button>
         <button id="open-settings" class="settings-button" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" disabled>
           <span class="settings-icon" aria-hidden="true">&#9881;&#65038;</span>
@@ -84,10 +92,7 @@
 
       <section class="report" aria-label="Git activity">
         <section id="greeting" class="welcome panel" aria-labelledby="greeting-message">
-          <svg class="welcome-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
-            <circle cx="16" cy="16" r="5"></circle>
-            <path d="M16 3v3m0 20v3M3 16h3m20 0h3M6.8 6.8l2.1 2.1m14.2 14.2 2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"></path>
-          </svg>
+          <span id="greeting-emoji" class="welcome-mark" aria-hidden="true">👋</span>
           <div class="welcome-copy">
             <h2 id="greeting-message">Welcome back.</h2>
             <p id="greeting-context">Your work, across your projects.</p>
@@ -160,32 +165,34 @@
         <section id="working-tree" class="working-tree panel" aria-labelledby="working-tree-heading" hidden>
           <h3 id="working-tree-heading">Uncommitted changes</h3>
           <p id="working-tree-note" class="method muted"></p>
-          <dl class="working-tree-stats">
-            <div><dt>Staged files</dt><dd id="staged-total" class="number">—</dd></div>
-            <div><dt>Unstaged files</dt><dd id="unstaged-total" class="number">—</dd></div>
-            <div><dt>Untracked files</dt><dd id="untracked-total" class="number">—</dd></div>
-            <div><dt>Conflicts</dt><dd id="conflicted-total" class="number">—</dd></div>
-          </dl>
-          <div class="working-tree-filters" role="group" aria-label="Filter uncommitted files">
-            <label for="working-change-filter">File change
-              <select id="working-change-filter" aria-controls="working-tree-files">
-                <option value="">All changes</option>
-                <option value="updated">Updated</option>
-                <option value="added">Added</option>
-                <option value="deleted">Removed</option>
-              </select>
-            </label>
-            <label for="working-stage-filter">Staging
-              <select id="working-stage-filter" aria-controls="working-tree-files">
-                <option value="">All files</option>
-                <option value="staged">Staged</option>
-                <option value="unstaged">Unstaged (incl. untracked)</option>
-                <option value="untracked">Untracked</option>
-              </select>
-            </label>
-            <span id="working-filter-count" class="method muted" role="status"></span>
+          <div class="working-tree-toolbar">
+            <dl class="working-tree-stats">
+              <div><dt>Staged files</dt><dd id="staged-total" class="number">-</dd></div>
+              <div><dt>Unstaged files</dt><dd id="unstaged-total" class="number">-</dd></div>
+              <div><dt>Untracked files</dt><dd id="untracked-total" class="number">-</dd></div>
+              <div><dt>Conflicts</dt><dd id="conflicted-total" class="number">-</dd></div>
+            </dl>
+            <div class="working-tree-filters" role="group" aria-label="Filter uncommitted files">
+              <label for="working-change-filter">File change
+                <select id="working-change-filter" aria-controls="working-tree-files">
+                  <option value="">All changes</option>
+                  <option value="updated">Updated</option>
+                  <option value="added">Added</option>
+                  <option value="deleted">Removed</option>
+                </select>
+              </label>
+              <label for="working-stage-filter">Staging
+                <select id="working-stage-filter" aria-controls="working-tree-files">
+                  <option value="">All files</option>
+                  <option value="staged">Staged</option>
+                  <option value="unstaged">Unstaged (incl. untracked)</option>
+                  <option value="untracked">Untracked</option>
+                </select>
+              </label>
+            </div>
           </div>
-          <div class="report-table-scroll working-tree-table-wrap" role="region" aria-labelledby="working-tree-heading" tabindex="0">
+          <p id="working-filter-count" class="method muted" role="status"></p>
+          <div id="working-tree-table-wrap" class="report-table-scroll" role="region" aria-labelledby="working-tree-heading" tabindex="0" hidden>
             <table class="report-table working-tree-table">
               <caption class="visually-hidden">Uncommitted files in the selected repositories</caption>
               <thead><tr><th scope="col">Repository</th><th scope="col">File</th><th scope="col">State</th><th scope="col">+ Lines</th><th scope="col">− Lines</th></tr></thead>
@@ -270,40 +277,65 @@
       </div>
       <form id="settings-form">
         <fieldset id="settings-fields" class="settings-fields">
-          <div class="settings-field">
-            <label id="repository-path-label" for="repository-path">Git folder path</label>
-            <div class="folder-entry">
-              <input id="repository-path" type="text" placeholder="Type or paste a folder path" spellcheck="false" autocomplete="off" aria-describedby="folder-path-help" autofocus>
-              <button id="browse-folder" class="folder-browse" type="button" aria-busy="false">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-                <span id="browse-folder-label">Browse…</span>
-              </button>
-              <button id="add-folder" type="button">Add folder</button>
-            </div>
-            <p id="folder-path-help" class="method muted">Choose a folder or enter its path, then add it to the list.</p>
-            <button id="cancel-folder-edit" class="cancel-folder-edit" type="button" hidden>Cancel edit</button>
-            <ul id="draft-repository-items" class="repository-items" aria-label="Folders to track"></ul>
-          </div>
-          <div class="settings-field">
-            <label for="display-name">Your name</label>
-            <input id="display-name" type="text" placeholder="Use your Git name" maxlength="80" autocomplete="name" aria-describedby="display-name-help">
-            <p id="display-name-help" class="method muted">Used for your dashboard greeting.</p>
-          </div>
-          <div class="settings-preferences">
+          <div class="settings-column">
             <div class="settings-field">
-              <label for="author-email">Git author email <span class="muted">Optional</span></label>
-              <input id="author-email" type="email" placeholder="Use each repository’s Git email">
+              <label id="repository-path-label" for="repository-path">Git folder path</label>
+              <div class="folder-entry">
+                <input id="repository-path" type="text" placeholder="Type or paste a folder path" spellcheck="false" autocomplete="off" aria-describedby="folder-path-help" autofocus>
+                <button id="browse-folder" class="folder-browse" type="button" aria-busy="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span id="browse-folder-label">Browse…</span>
+                </button>
+                <button id="add-folder" type="button">Add folder</button>
+              </div>
+              <p id="folder-path-help" class="method muted">Choose a folder or enter its path, then add it to the list.</p>
+              <button id="cancel-folder-edit" class="cancel-folder-edit" type="button" hidden>Cancel edit</button>
+              <ul id="draft-repository-items" class="repository-items" aria-label="Folders to track"></ul>
             </div>
             <div class="settings-field">
-              <label for="default-range">Default date range</label>
-              <select id="default-range">
-                <option value="today">Today</option>
-                <option value="week">Last week</option>
-                <option value="month" selected>Last month</option>
-                <option value="halfYear">Last 6 months</option>
-                <option value="year">Last year</option>
-              </select>
+              <label for="display-name">Your name</label>
+              <input id="display-name" type="text" placeholder="Use your Git name" maxlength="80" autocomplete="name" aria-describedby="display-name-help">
+              <p id="display-name-help" class="method muted">Used for your dashboard greeting.</p>
             </div>
+            <div class="settings-preferences">
+              <div class="settings-field">
+                <label for="author-email">Git author email <span class="muted">Optional</span></label>
+                <input id="author-email" type="email" placeholder="Use each repository’s Git email">
+              </div>
+              <div class="settings-field">
+                <label for="default-range">Default date range</label>
+                <select id="default-range">
+                  <option value="today">Today</option>
+                  <option value="week">Last week</option>
+                  <option value="month" selected>Last month</option>
+                  <option value="halfYear">Last 6 months</option>
+                  <option value="year">Last year</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="settings-column">
+            <section class="settings-integration" aria-labelledby="openai-heading">
+              <h3 id="openai-heading">OpenAI feature summaries</h3>
+              <div class="settings-field">
+                <div class="key-label">
+                  <label for="openai-key">OpenAI API key <span class="muted">Optional</span></label>
+                  <button id="remove-openai-key" type="button" hidden>Remove key</button>
+                </div>
+                <input id="openai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="1024" aria-describedby="openai-key-status openai-key-help">
+                <p id="openai-key-status" class="method muted" role="status"></p>
+                <p id="openai-key-help" class="method muted"><span id="openai-key-storage"></span> Usage draws on your OpenAI API balance. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Create an API key</a></p>
+              </div>
+            </section>
+            <section class="app-updates" aria-labelledby="updates-heading">
+              <div class="setup-heading">
+                <h3 id="updates-heading">App updates</h3>
+                <button type="button" id="check-update">Check for updates</button>
+              </div>
+              <p class="method muted" id="installed-version"></p>
+              <p class="method" id="release-status" role="status"></p>
+              <a class="method" id="release-setup-link" href="https://github.com/towfigh/git-activity-dashboard#run-it" target="_blank" rel="noopener noreferrer" hidden>Open installation instructions on GitHub</a>
+            </section>
           </div>
         </fieldset>
         <p id="settings-status" class="muted status" role="status"></p>
@@ -312,36 +344,6 @@
           <button id="save-settings" type="submit" class="primary">Save settings</button>
         </div>
       </form>
-      <div class="settings-integration settings-field">
-        <label for="theme-preference">Appearance</label>
-        <select id="theme-preference">
-          <option value="system">Use system theme</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </div>
-      <section class="settings-integration" aria-labelledby="openai-heading">
-        <h3 id="openai-heading">OpenAI feature summaries</h3>
-        <form id="openai-key-form" class="settings-field" autocomplete="off">
-          <label for="openai-key">OpenAI API key</label>
-          <input id="openai-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required aria-describedby="openai-key-help">
-          <p id="openai-key-help" class="method muted">Your local server keeps the key in memory until it restarts. Usage draws on your OpenAI API balance. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Create an API key</a></p>
-          <div class="key-actions">
-            <button id="save-openai-key" type="submit">Save key</button>
-            <button id="remove-openai-key" type="button" hidden>Remove key</button>
-          </div>
-        </form>
-        <p id="openai-key-status" class="method muted" role="status"></p>
-      </section>
-      <section class="app-updates" aria-labelledby="updates-heading">
-        <div class="setup-heading">
-          <h3 id="updates-heading">App updates</h3>
-          <button type="button" id="check-update">Check for updates</button>
-        </div>
-        <p class="method muted" id="installed-version"></p>
-        <p class="method" id="release-status" role="status"></p>
-        <a class="method" id="release-setup-link" href="https://github.com/towfigh/git-activity-dashboard#run-it" target="_blank" rel="noopener noreferrer" hidden>Open installation instructions on GitHub</a>
-      </section>
     </dialog>
   </body>
 </html>

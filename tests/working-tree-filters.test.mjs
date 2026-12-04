@@ -22,6 +22,7 @@ test('uncommitted file filters combine change and staging states without changin
   const paths = () => el('working-tree-files').children.map(row => row.children[1].textContent);
   const original = paths();
   assert.equal(original.length, 4);
+  assert.equal(el('working-tree-table-wrap').hidden, false);
   assert.equal(el('working-filter-count').textContent, '');
 
   choose('working-change-filter', 'added');
@@ -38,6 +39,7 @@ test('uncommitted file filters combine change and staging states without changin
   choose('working-change-filter', 'deleted');
   assert.deepEqual(paths(), []);
   assert.equal(el('working-filter-count').textContent, 'Showing 0 of 4 files');
+  assert.equal(el('working-tree-table-wrap').hidden, true);
   assert.equal(el('working-tree-empty').hidden, false);
   assert.equal(el('working-tree-empty').textContent, 'No files match these filters.');
   assert.equal(el('staged-total').textContent, '3');
@@ -46,6 +48,7 @@ test('uncommitted file filters combine change and staging states without changin
   choose('change-scope', 'all');
   choose('working-stage-filter', 'staged');
   assert.deepEqual(paths(), ['removed.txt']);
+  assert.equal(el('working-tree-table-wrap').hidden, false);
   assert.equal(el('working-tree').hidden, false);
   assert.equal(el('working-tree-empty').hidden, true);
   choose('working-change-filter', '');
@@ -55,4 +58,23 @@ test('uncommitted file filters combine change and staging states without changin
   assert.deepEqual(paths(), original);
   choose('change-scope', 'committed');
   assert.equal(el('working-tree').hidden, true);
+});
+
+test('a clean working tree shows its empty message and restores the table when a refresh finds files', async t => {
+  const tree = { entries: [], files: 0, fileChanges: { added: 0, updated: 0, deleted: 0 } };
+  const repo = { root: '/sample', name: 'sample', branch: 'main', days: [], workingTree: tree };
+  const { el } = await openDashboard(t, [repo], { scope: 'uncommitted' });
+  assert.equal(el('working-tree-table-wrap').hidden, true);
+  assert.equal(el('working-tree-empty').hidden, false);
+  assert.equal(el('working-tree-empty').textContent, 'Working tree is clean. No uncommitted changes.');
+
+  repo.workingTree = {
+    entries: [{ path: 'updated.txt', status: 'updated', unstaged: true, added: 1, deleted: 0 }],
+    files: 1, unstaged: 1, added: 1, fileChanges: { added: 0, updated: 1, deleted: 0 },
+  };
+  el('load-activity').dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(el('working-tree-table-wrap').hidden, false);
+  assert.equal(el('working-tree-empty').hidden, true);
+  assert.equal(el('working-tree-files').children[0].children[1].textContent, 'updated.txt');
 });

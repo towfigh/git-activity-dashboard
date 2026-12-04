@@ -19,10 +19,11 @@ function eventTarget(properties = {}) {
     dispatch(type, event = {}) {
       return Promise.all((listeners.get(type) || []).map(listener => listener(event)));
     },
+    dispatchEvent(event) { this.dispatch(event.type, event); },
   };
 }
 
-function browser({ standalone = false, iosStandalone = false, secure = true, worker = true, register } = {}) {
+function browser({ standalone = false, iosStandalone = false, secure = true, worker = true, register, late = false } = {}) {
   const button = eventTarget({ hidden: /\bhidden\b/.test(buttonMarkup || ''), disabled: false });
   const status = { textContent: '' };
   const media = eventTarget({ matches: standalone });
@@ -31,6 +32,7 @@ function browser({ standalone = false, iosStandalone = false, secure = true, wor
   const window = eventTarget({
     isSecureContext: secure,
     matchMedia(query) {
+      if (query === '(prefers-color-scheme: dark)') return eventTarget({ matches: false });
       assert.equal(query, '(display-mode: standalone)');
       return media;
     },
@@ -44,12 +46,24 @@ function browser({ standalone = false, iosStandalone = false, secure = true, wor
       },
     };
   }
+  const document = eventTarget({
+    readyState: late ? 'complete' : 'loading',
+    documentElement: { dataset: {} },
+    getElementById(id) {
+      return this.readyState === 'loading' ? null : ({ 'install-app': button, 'install-status': status })[id];
+    },
+  });
   vm.runInNewContext(source, {
     window,
     navigator,
-    document: { getElementById: id => ({ 'install-app': button, 'install-status': status })[id] },
+    document,
+    Event,
     console: { warn: message => warnings.push(message) },
   }, { filename: 'public/pwa.mjs' });
+  if (!late) {
+    document.readyState = 'interactive';
+    document.dispatch('DOMContentLoaded');
+  }
   return { button, status, media, window, registrations, warnings };
 }
 
@@ -166,12 +180,14 @@ test('appinstalled hides the button, clears the prompt and announces completion'
 test('service worker registration requires support and a secure context', () => {
   assert.equal(browser({ worker: false }).registrations.length, 0);
   assert.equal(browser({ secure: false }).registrations.length, 0);
-  const app = browser();
-  assert.equal(app.registrations.length, 1);
-  const registration = app.registrations[0];
-  assert.equal(registration.url, '/sw.js');
-  assert.equal(registration.options.scope, '/');
-  assert.equal(registration.options.updateViaCache, 'none');
+  for (const late of [false, true]) {
+    const app = browser({ late });
+    assert.equal(app.registrations.length, 1);
+    const registration = app.registrations[0];
+    assert.equal(registration.url, '/sw.js');
+    assert.equal(registration.options.scope, '/');
+    assert.equal(registration.options.updateViaCache, 'none');
+  }
 });
 
 test('service worker registration failure does not break the install UI', async () => {

@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const source = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
 const origin = 'http://127.0.0.1:4317';
-const cacheName = 'git-activity-offline-v2';
-const assetPaths = ['/offline.html', '/offline.css', '/favicon.svg', '/theme.js'];
+const cacheName = 'git-activity-offline-v3';
+const assetPaths = ['/offline.html', '/offline.css', '/favicon.svg', '/pwa.mjs'];
 
 function worker(initialCaches = []) {
   const listeners = new Map();
@@ -138,6 +138,7 @@ test('API calls, dashboard assets, other origins, and non-GET requests bypass th
     ['/api/activity', { method: 'POST' }],
     ['/api/activity', { mode: 'navigate' }],
     ['/api/defaults', {}],
+    ['/api/openai/settings', {}],
     ['/api/instance', {}],
     ['/api/pick-folder', { method: 'POST' }],
     ['/', { method: 'POST', mode: 'navigate' }],
@@ -146,6 +147,7 @@ test('API calls, dashboard assets, other origins, and non-GET requests bypass th
     ['/offline.css', { method: 'HEAD' }],
     ['/app.mjs', {}],
     ['/styles.css', {}],
+    ['/theme.js', {}],
     ['/index.html', { mode: 'navigate' }],
     ['/other-page', { mode: 'navigate' }],
     ['https://example.test/', { mode: 'navigate' }],
@@ -162,10 +164,10 @@ test('API calls, dashboard assets, other origins, and non-GET requests bypass th
 
 test('activation removes only obsolete caches owned by this offline worker', async () => {
   const app = worker([
-    'git-activity-offline-v0', cacheName, 'other-application-cache', 'git-activity-dashboard-data',
+    'git-activity-offline-v0', 'git-activity-offline-v2', cacheName, 'other-application-cache', 'git-activity-dashboard-data',
   ]);
   await app.lifecycle('activate');
-  assert.deepEqual(app.deleted, ['git-activity-offline-v0']);
+  assert.deepEqual(app.deleted, ['git-activity-offline-v0', 'git-activity-offline-v2']);
   assert.deepEqual([...app.storage.keys()], [cacheName, 'other-application-cache', 'git-activity-dashboard-data']);
   assert.equal(app.claimed, 1);
 });
